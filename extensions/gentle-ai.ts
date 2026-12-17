@@ -4406,6 +4406,7 @@ const ROUTING_TABLE_HINTS: Array<{ text: string; keep: number }> = [
 	{ text: "enter model", keep: 1 },
 	{ text: "e effort", keep: 2 },
 	{ text: "f fallbacks", keep: 6.5 },
+	{ text: "r runtime", keep: 6.75 },
 	{ text: "t tier", keep: 6.25 },
 	// The orchestrator mode hint stands beside the tier toggle in display order;
 	// its keep sits just past `u use` so it is the first hint to yield on narrow
@@ -4430,6 +4431,7 @@ type RoutingTableAction =
 	| { type: "use-session"; name: string; config?: AgentModelConfig; orchestratorMode?: OrchestratorMode; controlledEngineering?: boolean }
 	| { type: "apply-global"; name: string; config: AgentModelConfig }
 	| { type: "save"; name: string; config: AgentModelConfig; orchestratorMode?: OrchestratorMode; controlledEngineering?: boolean }
+	| { type: "runtime-set"; target: string; runtime: string }
 	| { type: "create" }
 	| { type: "create-live" }
 	| { type: "duplicate"; name: string }
@@ -4494,6 +4496,8 @@ type RoutingTableMouseAction =
 	| { kind: "all-fast" }
 	| { kind: "model-option"; index: number }
 	| { kind: "effort-option"; index: number }
+	| { kind: "runtime"; row: string }
+	| { kind: "runtime-option"; index: number }
 	| { kind: "menu-item"; id: string }
 	| { kind: "button"; button: RoutingTableButton };
 
@@ -4585,7 +4589,7 @@ function followProfileFallbacks(profilesPath: string, from: string, to: string |
 }
 
 class RoutingTablePanel implements OverlayComponent {
-	private overlay: "model" | "effort" | "menu" | "new" | "switch" | "fallbacks" | undefined;
+	private overlay: "model" | "effort" | "menu" | "new" | "switch" | "fallbacks" | "runtime" | undefined;
 	/** The model and effort cards are picking a fallback step, not the row's own model. */
 	private pickingFallback = false;
 	private fallbackCursor = 0;
@@ -4790,6 +4794,27 @@ class RoutingTablePanel implements OverlayComponent {
 
 	private modelOptions(): string[] {
 		const query = this.query.trim().toLowerCase();
+		// An agent routed to an external harness lists THAT harness's models:
+		// offering Pi's catalog here would let a row carry a model the harness
+		// rejects (claude with a cursor-only model ids).
+		const runtimeMod = (globalThis as any).__externalSubagentRuntime;
+		const runtimeEntry = runtimeMod ? runtimeMod.runtimeOverride(this.target) : undefined;
+		if (
+			!this.pickingFallback &&
+			this.target !== PROFILE_ORCHESTRATOR_KEY &&
+			this.target !== ROUTING_ALL_ROW &&
+			runtimeEntry?.kind === "external" &&
+			runtimeEntry.launcher
+		) {
+			const cat = runtimeMod.harnessModels(runtimeEntry.launcher);
+			if (cat.models.length > 0) {
+				const harnessList = [`default (${runtimeEntry.launcher})`, ...cat.models];
+				const matches = query ? harnessList.filter((option) => option.toLowerCase().includes(query)) : harnessList;
+				return [...matches, ROUTING_CUSTOM_MODEL];
+			}
+			// Unknown catalog: default only, no Pi models.
+			return [`default (${runtimeEntry.launcher})`];
+		}
 		if (this.pickingFallback) {
 			// Only real models, never the row's own one or one already in the chain.
 			const taken = new Set([...this.chain().map((step) => step.model), ...this.targetKeys().map((key) => this.draft[key]?.model)]);
@@ -5020,6 +5045,38 @@ class RoutingTablePanel implements OverlayComponent {
 		this.effortCursor = Math.max(0, landed === undefined ? 0 : this.effortOptions().indexOf(landed));
 	}
 
+	private runtimeCursor = 0;
+	private runtimeOptions: string[] = [];
+
+	private openRuntime(key: string): void {
+		if (key === PROFILE_ORCHESTRATOR_KEY || key === ROUTING_ALL_ROW) {
+			this.say("Runtime is per agent: pick an agent row.");
+			return;
+		}
+		this.target = key;
+		this.overlay = "runtime";
+		const mod = this.externalSubagentModule;
+		try {
+			this.runtimeOptions = mod.runtimeOptionList();
+		} catch {
+			this.runtimeOptions = ["pi (default)", "external · claude", "external · codex", "external · opencode"];
+		}
+		const current = mod ? mod.currentRuntimeLabel(this.target) : "pi (default)";
+		this.runtimeCursor = Math.max(0, this.runtimeOptions.indexOf(current));
+	}
+
+	private pickRuntime(index: number): void {
+		const option = this.runtimeOptions[index];
+		if (option === undefined) return;
+		const runtime = option === "pi (default)" ? "pi" : option.replace("external · ", "");
+		this.finish({ type: "runtime-set", target: this.target, runtime });
+		return;
+	}
+	private get externalSubagentModule(): any {
+		// Loaded lazily; the user-owned extension owns the option list and the store.
+		return (globalThis as any).__externalSubagentRuntime;
+	}
+
 	private toggleTier(key: string): void {
 		const entry = this.draft[key];
 		if (!entry?.model || !this.fastModels.has(entry.model)) {
@@ -5070,6 +5127,13 @@ class RoutingTablePanel implements OverlayComponent {
 		}
 		if (option === ROUTING_CUSTOM_MODEL) {
 			this.finish({ type: "custom", target: this.target, config: cloneModelConfig(this.draft), modeDraft: this.modeDraft, controlledEngineeringDraft: this.controlledDraft });
+			return;
+		}
+		const harnessDefault = /^default \((.+)\)$/.exec(option);
+		if (harnessDefault) {
+			for (const key of this.targetKeys()) this.setModel(key, undefined);
+			this.say(`${this.rowLabel(this.target)}: model default of ${harnessDefault[1]}. Save keeps it in ${this.profileName}.`);
+			this.closeOverlay();
 			return;
 		}
 		const model = option === this.inheritLabel(this.target) ? undefined : option;
@@ -5197,6 +5261,9 @@ class RoutingTablePanel implements OverlayComponent {
 			case "new":
 				this.handleMenuKey(data);
 				return;
+			case "runtime":
+				this.handleRuntimeKey(data);
+				return;
 			case "switch":
 				this.handleSwitchKey(data);
 				return;
@@ -5232,6 +5299,7 @@ class RoutingTablePanel implements OverlayComponent {
 		if (matchesKey(data, "return")) return this.openModel(this.rows[this.cursor] ?? PROFILE_ORCHESTRATOR_KEY);
 		if (matchesKey(data, "e")) return this.openEffort(this.rows[this.cursor] ?? PROFILE_ORCHESTRATOR_KEY);
 		if (matchesKey(data, "f")) return this.openFallbacks(this.rows[this.cursor] ?? PROFILE_ORCHESTRATOR_KEY);
+		if (matchesKey(data, "r")) return this.openRuntime(this.rows[this.cursor] ?? PROFILE_ORCHESTRATOR_KEY);
 		if (matchesKey(data, "t")) return this.toggleTier(this.rows[this.cursor] ?? PROFILE_ORCHESTRATOR_KEY);
 		if (matchesKey(data, "w")) return this.toggleOrchestratorMode();
 		if (matchesKey(data, "c")) return this.toggleControlledEngineering();
@@ -5276,6 +5344,18 @@ class RoutingTablePanel implements OverlayComponent {
 		}
 		if (matchesKey(data, "right") || matchesKey(data, "down")) {
 			this.effortCursor = Math.min(this.effortOptions().length - 1, this.effortCursor + 1);
+		}
+	}
+
+	private handleRuntimeKey(data: string): void {
+		if (matchesKey(data, "escape")) return this.closeOverlay();
+		if (matchesKey(data, "return")) return this.pickRuntime(this.runtimeCursor);
+		if (matchesKey(data, "left") || matchesKey(data, "up")) {
+			this.runtimeCursor = Math.max(0, this.runtimeCursor - 1);
+			return;
+		}
+		if (matchesKey(data, "right") || matchesKey(data, "down")) {
+			this.runtimeCursor = Math.min(this.runtimeOptions.length - 1, this.runtimeCursor + 1);
 		}
 	}
 
@@ -5361,6 +5441,10 @@ class RoutingTablePanel implements OverlayComponent {
 			case "model-option":
 			case "effort-option":
 				return `${action.kind}:${action.index}`;
+			case "runtime":
+				return `row:${action.row}`;
+			case "runtime-option":
+				return `runtime-option:${action.index}`;
 			case "menu-item":
 				return `menu:${action.id}`;
 			case "button":
@@ -5401,6 +5485,13 @@ class RoutingTablePanel implements OverlayComponent {
 				return;
 			case "effort-option":
 				this.pickEffort(action.index);
+				return;
+			case "runtime":
+				this.cursor = Math.max(0, this.rows.indexOf(action.row));
+				this.openRuntime(action.row);
+				return;
+			case "runtime-option":
+				this.pickRuntime(action.index);
 				return;
 			case "menu-item":
 				this.runMenuItem(action.id);
@@ -5527,6 +5618,15 @@ class RoutingTablePanel implements OverlayComponent {
 			const effortTone: PanelTone = this.isEdited(key, "thinking") ? "edited" : effort === "inherit" || effort === ROUTING_PI_DEFAULT ? "dim" : "status";
 			const chain = this.fallbacks ? this.chain(key) : [];
 			const controlled = this.controlledDraft ? CONTROLLED_ENGINEERING_CHIP : "";
+			const runtimeChip = (() => {
+				if (key === PROFILE_ORCHESTRATOR_KEY || key === ROUTING_ALL_ROW) return "";
+				try {
+					const mod = (globalThis as any).__externalSubagentRuntime;
+					if (!mod) return "";
+					const label = mod.currentRuntimeLabel(key);
+					return label === "pi (default)" ? "" : `⏵ ${label.replace("external · ", "")}`;
+				} catch { return ""; }
+			})();
 			const chips = key === PROFILE_ORCHESTRATOR_KEY
 				? ORCHESTRATOR_MODE_CHIP_FORMS.filter((form) => form.mode === this.modeDraft).map((form) => ({ ...form, text: `${form.text}${controlled}` }))
 				: [];
@@ -5539,7 +5639,8 @@ class RoutingTablePanel implements OverlayComponent {
 			const fallback = chain.length && room > 4 ? truncateToWidth(`↪ ${sanitizeTerminalText(chain[0]!.model)}${chain.length > 1 ? ` +${chain.length - 1}` : ""}`, room, "…") : "";
 			const chipRoom = inner - effortStart - visibleWidth(effort + tier) - (fallback ? visibleWidth(fallback) + 3 : 0);
 			const chip = chips.find((form) => visibleWidth(form.text) <= chipRoom);
-			const plain = `${focused ? "▸ " : "  "}${padLabel(label)}${truncateToWidth(model, modelCol - 1, "…").padEnd(modelCol)}${effort}${tier}${fallback ? `   ${fallback}` : ""}${chip?.text ?? ""}`;
+			const runtimeText = runtimeChip ? `   ${runtimeChip}` : "";
+			const plain = `${focused ? "▸ " : "  "}${padLabel(label)}${truncateToWidth(model, modelCol - 1, "…").padEnd(modelCol)}${effort}${tier}${fallback ? `   ${fallback}` : ""}${chip?.text ?? ""}${runtimeText}`;
 			const styled =
 				this.renderText(focused ? "▸ " : "  ", "accent")
 				+ this.renderText(padLabel(label), labelTone)
@@ -5547,7 +5648,9 @@ class RoutingTablePanel implements OverlayComponent {
 				+ this.renderText(effort, effortTone)
 				+ this.renderText(tier, this.isEdited(key, "tier") ? "edited" : "status")
 				+ (fallback ? `   ${this.renderText(fallback, "dim")}` : "")
-				+ (chip ? this.renderText(chip.text, ORCHESTRATOR_MODE_CHIP_TONE) : "");
+				+ (chip ? this.renderText(chip.text, ORCHESTRATOR_MODE_CHIP_TONE) : "")
+				+ (runtimeChip ? this.renderText(runtimeText, "status") : "");
+			if (runtimeChip) region({ kind: "runtime", row: key }, inner - visibleWidth(runtimeText), inner);
 			if (tier) region({ kind: "tier", row: key }, effortStart + visibleWidth(effort), Math.min(inner, effortStart + visibleWidth(effort + tier)));
 			if (effort) region({ kind: "effort", row: key }, effortStart, inner);
 			region({ kind: "row", row: key }, 0, inner);
@@ -5746,6 +5849,8 @@ class RoutingTablePanel implements OverlayComponent {
 				return this.menuCard(inner, this.newColumn);
 			case "fallbacks":
 				return this.fallbacksCard(inner);
+			case "runtime":
+				return this.runtimeCard(inner);
 			default:
 				return this.switchCard(inner);
 		}
@@ -5846,6 +5951,50 @@ class RoutingTablePanel implements OverlayComponent {
 		const model = this.draft[this.target]?.model;
 		if (model === undefined) return "Inherits its model: every level is shown.";
 		return supported ? `Levels ${model} supports.` : `${model} is not in the catalog: every level is shown.`;
+	}
+
+	private runtimeCard(inner: number): { lines: string[]; width: number; top: number; left: number } {
+		const options = this.runtimeOptions;
+		const chips = options.map((option, index) => {
+			const text = index === this.runtimeCursor ? `[${option}]` : ` ${option} `;
+			return { index, text };
+		});
+		const oneRow = chips.reduce((sum, chip) => sum + chip.text.length + 1, 0) - 1;
+		const width = Math.min(inner - 4, Math.max(44, oneRow + 4));
+		const content = width - 4;
+		const rows: Array<typeof chips> = [[]];
+		let used = 0;
+		for (const chip of chips) {
+			const cost = chip.text.length + (rows[rows.length - 1].length > 0 ? 1 : 0);
+			if (used + cost > content && rows[rows.length - 1].length > 0) {
+				rows.push([]);
+				used = 0;
+			}
+			rows[rows.length - 1].push(chip);
+			used += chip.text.length + (rows[rows.length - 1].length > 1 ? 1 : 0);
+		}
+		const lines: string[] = [];
+		lines.push(this.renderText("Runtime for ", "muted") + this.renderText(this.rowLabel(this.target), "title"));
+		lines.push(this.renderText(truncateToWidth("Where the agent runs: Pi, or an external agent CLI on this machine.", content, "…"), "dim"));
+		for (const row of rows) {
+			let column = 0;
+			const drawn: string[] = [];
+			for (const chip of row) {
+				this.hitRegions.push({
+					y: lines.length,
+					x0: column,
+					x1: column + chip.text.length,
+					action: { kind: "runtime-option", index: chip.index },
+				});
+				const focused = chip.index === this.runtimeCursor;
+				drawn.push(this.hoverWrap(`runtime-option:${chip.index}`, this.renderText(chip.text, focused ? "title" : "status"), chip.text));
+				column += chip.text.length + 1;
+			}
+			lines.push(drawn.join(" "));
+		}
+		lines.push("");
+		lines.push(this.renderText("←→ choose · enter pick · esc back", "dim"));
+		return { lines, width, top: 6, left: Math.max(0, Math.floor((inner - width) / 2)) };
 	}
 
 	private menuCard(inner: number, anchor: number): { lines: string[]; width: number; top: number; left: number } {
@@ -7637,6 +7786,17 @@ async function openProfilesPanelLoop(
 					selectedName = result.name;
 					feedback = `${savedNote}Showing "${result.name}".`;
 					continue;
+				case "runtime-set": {
+					try {
+						const mod = (globalThis as any).__externalSubagentRuntime;
+						if (!mod) throw new Error("external-subagent extension unavailable");
+						mod.setRuntime(result.target, result.runtime);
+						feedback = `${sanitizeTerminalText(result.target)} runs on ${result.runtime}.`;
+					} catch (error) {
+						feedback = `Runtime not saved: ${error instanceof Error ? error.message : String(error)}`;
+					}
+					continue;
+				}
 				case "custom": {
 					const label = result.target === PROFILE_ORCHESTRATOR_KEY
 						? "the orchestrator"
