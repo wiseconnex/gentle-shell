@@ -4810,7 +4810,19 @@ class RoutingTablePanel implements OverlayComponent {
 			if (this.pickingFallback) {
 				// Only real harness models, never the row's own one or one already in the chain.
 				const taken = new Set([...this.chain().map((step) => step.model), ...this.targetKeys().map((key) => this.draft[key]?.model)]);
-				const offered = cat.models.filter((option: string) => !taken.has(option));
+				const own = cat.models.filter((option: string) => !taken.has(option));
+				// Models of other installed harnesses, prefixed "harness/model": a
+				// same-tier fallback that also crosses quotas (e.g. agy/... for a claude row).
+				const cross: string[] = [];
+				for (const harness of (runtimeMod.installedHarnesses?.() ?? []) as string[]) {
+					if (harness === runtimeEntry.launcher) continue;
+					for (const option of runtimeMod.harnessModels(harness).models as string[]) {
+						const ref = `${harness}/${option}`;
+						if (taken.has(option) || taken.has(ref)) continue;
+						cross.push(ref);
+					}
+				}
+				const offered = [...own, ...cross];
 				return query ? offered.filter((option: string) => option.toLowerCase().includes(query)) : offered;
 			}
 			if (cat.models.length > 0) {
