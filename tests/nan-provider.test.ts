@@ -451,7 +451,7 @@ test("live discovery uses the key-scoped endpoint and replaces the fallback with
 	const config = createNanProviderConfig({
 		fetchImpl: async (input, init) => {
 			request = { url: String(input), init };
-			return jsonResponse({ data: [{ id: " glm5.3 " }, { id: "glm5.3" }, { id: "hy4" }, { id: "qwen3.8-max" }, { id: "deepseek-v4-pro" }, { id: "kimi-k3.1-pro" }, { id: "unknown-chat" }, { id: "embedding" }, { id: "image" }, { id: "speech" }, { id: "rerank" }] });
+			return jsonResponse({ data: [{ id: " glm5.3 " }, { id: "glm5.3" }, { id: "hy4" }, { id: "qwen3.8-max" }, { id: "deepseek-v4-pro" }, { id: "kimi-k3.1-pro" }, { id: "unknown-chat" }, { id: "embedding", mode: "embedding" }, { id: "image", mode: "image" }, { id: "speech", mode: "speech" }, { id: "rerank", mode: "rerank" }] });
 		},
 	});
 	const fallbackId = "deepseek-v4-flash";
@@ -463,7 +463,7 @@ test("live discovery uses the key-scoped endpoint and replaces the fallback with
 	assert.equal(request?.init?.method, "GET");
 	assert.equal(new Headers(request?.init?.headers).get("authorization"), "Bearer test-secret");
 	assert.equal(request?.init?.redirect, "error");
-	assert.deepEqual(models?.map((model) => model.id), ["glm5.3", "hy4", "qwen3.8-max", "deepseek-v4-pro", "kimi-k3.1-pro"]);
+	assert.deepEqual(models?.map((model) => model.id), ["glm5.3", "hy4", "qwen3.8-max", "deepseek-v4-pro", "kimi-k3.1-pro", "unknown-chat"]);
 	assert.ok(!models?.some((model) => model.id === fallbackId));
 
 	const known = models?.[0];
@@ -514,13 +514,26 @@ test("known chat models retain documented capabilities without advertising audio
 	}
 });
 
-test("a successful list containing only unknown or non-chat IDs stays empty", async () => {
+test("a successful list publishes unknown chat IDs from their own metadata and drops non-chat modes", async () => {
 	const config = createNanProviderConfig({
-		fetchImpl: async () => jsonResponse({ data: ["unknown", "embedding", "image", "speech", "rerank"].map((id) => ({ id })) }),
+		fetchImpl: async () => jsonResponse({ data: [
+			{ id: "unknown-chat", display_name: "Unknown Chat", context_window: 200_000, max_output_tokens: 8_192, supports_reasoning: true, reasoning_effort_levels: ["low", "max"] },
+			{ id: "embedding", mode: "embedding" },
+			{ id: "image", mode: "image" },
+			{ id: "speech", mode: "speech" },
+			{ id: "rerank", mode: "rerank" },
+		] }),
 	});
 	const context = refreshContext({ type: "api_key", key: "test-key" });
-	assert.deepEqual(await config.refreshModels?.(context), []);
-	assert.deepEqual(await config.refreshModels?.({ ...context, allowNetwork: false }), []);
+	const models = await config.refreshModels?.(context);
+	assert.deepEqual(models?.map((model) => model.id), ["unknown-chat"]);
+	const live = models?.[0];
+	assert.equal(live?.name, "Unknown Chat");
+	assert.equal(live?.contextWindow, 200_000);
+	assert.equal(live?.reasoning, true);
+	assert.deepEqual(live?.input, ["text"]);
+	assert.deepEqual(live?.thinkingLevelMap, { off: null, minimal: null, xhigh: null, max: "max" });
+	assert.deepEqual(await config.refreshModels?.({ ...context, allowNetwork: false }), models);
 });
 
 test("a successful empty key-scoped catalog does not restore offline fallback models", async () => {
