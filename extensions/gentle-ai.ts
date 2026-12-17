@@ -4285,7 +4285,11 @@ async function getPiModelOptions(ctx: ExtensionContext): Promise<string[]> {
 	if (!Array.isArray(raw)) {
 		return [...MODEL_CONTROL_OPTIONS];
 	}
-	const models = raw as { provider: string; id: string }[];
+	// OpenRouter is only used through its :free models: paid ones must never be
+	// offered for a row or a fallback step.
+	const models = (raw as { provider: string; id: string }[]).filter(
+		(model) => model.provider !== "openrouter" || model.id.includes(":free"),
+	);
 	const modelIds = models
 		.map((model) => normalizeModelId(`${model.provider}/${model.id}`))
 		.filter((model): model is string => model !== undefined)
