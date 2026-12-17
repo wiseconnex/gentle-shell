@@ -4796,17 +4796,23 @@ class RoutingTablePanel implements OverlayComponent {
 		const query = this.query.trim().toLowerCase();
 		// An agent routed to an external harness lists THAT harness's models:
 		// offering Pi's catalog here would let a row carry a model the harness
-		// rejects (claude with a cursor-only model ids).
+		// rejects (claude with a cursor-only model ids). Fallback steps for such
+		// a row are harness models too: the external dispatcher walks them.
 		const runtimeMod = (globalThis as any).__externalSubagentRuntime;
 		const runtimeEntry = runtimeMod ? runtimeMod.runtimeOverride(this.target) : undefined;
 		if (
-			!this.pickingFallback &&
 			this.target !== PROFILE_ORCHESTRATOR_KEY &&
 			this.target !== ROUTING_ALL_ROW &&
 			runtimeEntry?.kind === "external" &&
 			runtimeEntry.launcher
 		) {
 			const cat = runtimeMod.harnessModels(runtimeEntry.launcher);
+			if (this.pickingFallback) {
+				// Only real harness models, never the row's own one or one already in the chain.
+				const taken = new Set([...this.chain().map((step) => step.model), ...this.targetKeys().map((key) => this.draft[key]?.model)]);
+				const offered = cat.models.filter((option: string) => !taken.has(option));
+				return query ? offered.filter((option: string) => option.toLowerCase().includes(query)) : offered;
+			}
 			if (cat.models.length > 0) {
 				const harnessList = [`default (${runtimeEntry.launcher})`, ...cat.models];
 				const matches = query ? harnessList.filter((option) => option.toLowerCase().includes(query)) : harnessList;
