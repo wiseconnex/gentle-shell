@@ -1,6 +1,7 @@
 import { pickModel, sharedCooldown, shouldFallBack, type ModelCooldown } from "./model-fallback-policy.ts";
 import type { FallbackChain } from "./model-fallback-store.ts";
 import { fallbackContinuePrompt } from "./model-fallback-notice.ts";
+import { EXTERNAL_ATTEMPT_TIMEOUT_MS, isHarnessRef, runExternalAttempt } from "./external-attempt.ts";
 import { isSessionChangeEvidence, type SessionChangeEvidence } from "./session-changes.ts";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { DefaultPackageManager, SettingsManager } from "@earendil-works/pi-coding-agent";
@@ -17,7 +18,7 @@ import { childPackageExtensionArgs } from "./child-package-injection.ts";
 import { AGENT_MODE, formatModelRef, parseModelRef, type AgentDefinition, type AgentMode, type ModelRef } from "./agents-config.ts";
 import { CHILD_MESSAGE_MAX_BYTES, CHILD_QUERY_MAX_INFLIGHT, CHILD_QUERY_TIMEOUT_ERROR, CHILD_QUERY_TIMEOUT_MS, parseChildFrame, parseChildJobState, validChildMessage, validChildQueryId } from "./agents-messaging.ts";
 import { ParentStandingReviewPermissionBroker } from "./review-session-standing-permission-ipc.ts";
-import { isFinished, normalizeRpcEvent, redactedLine, redactedTail, ToolArgumentProgress, TASK_EVENT, TASK_STATUS, THREAD_ITEM, taskLabel, type AskRequest, type ChildResponseObservation, type TaskRecord, type TaskStore, type TerminalErrorCategory } from "./agents-protocol.ts";
+import { isFinished, normalizeRpcEvent, redactedLine, redactedTail, ToolArgumentProgress, TASK_EVENT, TASK_STATUS, TERMINAL_ERROR_CATEGORY, THREAD_ITEM, taskLabel, type AskRequest, type ChildResponseObservation, type TaskRecord, type TaskStore, type TerminalErrorCategory } from "./agents-protocol.ts";
 import { WriterSurfaceRegistry, writerSurfaceConflictMessage } from "./writer-surfaces.ts";
 import { holdSubagentScratch, releaseSubagentScratch, SUBAGENT_SCRATCH_PREFIX } from "./session-scratch.ts";
 
@@ -38,6 +39,7 @@ export interface ChildLike {
 	disconnect?(): void;
 	channel?: { unref?(): void };
 	on(event: "exit", listener: (code: number | null, signal: NodeJS.Signals | null) => void): unknown;
+	on(event: "close", listener: (code: number | null, signal: NodeJS.Signals | null) => void): unknown;
 	on(event: "error", listener: (error: Error) => void): unknown;
 	on(event: "spawn" | "message" | "disconnect", listener: (...args: unknown[]) => void): unknown;
 }
@@ -1146,7 +1148,7 @@ export class AgentRunner {
 		const cooldown = this.deps.cooldown ?? sharedCooldown();
 		const now = this.deps.now();
 		const primary = formatModelRef(request.model);
-		const pick = pickModel(primary, chain, { cooldown, now });
+		const pick = pickModel(primary, chain, { cooldown, now, skip: isHarnessRef });
 		const model = pick?.fallback && pick.model ? parseModelRef(pick.model) : undefined;
 		if (!model?.provider || !pick?.model) return { request };
 		const updated = this.store.update(id, { model: pick.model, fallbackFrom: primary, ...(pick.thinking ? { thinking: pick.thinking } : {}) });
@@ -1196,12 +1198,48 @@ export class AgentRunner {
 		const fail = (reason: string) => { if (alive()) this.settleOrderly(id, TASK_STATUS.FAILED, reason); };
 		void (async () => {
 			// Pi may refuse a step (no key, unknown model): the next one gets its turn.
+			// A harness-kind step never reaches set_model (S5): the external runtime
+			// re-runs the task from the start, and its output — or failure — settles
+			// the step exactly like a Pi step's would.
 			for (;;) {
-				const target = parseModelRef(pick.model!)!;
+				const to = pick.model!;
+				if (isHarnessRef(to)) {
+					const level = pick.thinking ?? request.thinking;
+					this.store.update(id, { model: to, fallbackFrom: this.store.get(id)?.fallbackFrom ?? current ?? "default", ...(level ? { thinking: level } : {}) });
+					const updated = this.store.get(id);
+					try { if (updated) this.hooks.onFallback?.(updated, { from: current ?? "default", to, category: category! }); }
+					catch { /* A notice failure must not stop the attempt. */ }
+					const attempt = await runExternalAttempt({
+						agentName: request.agent.name,
+						taskPrompt: promptText(request),
+						cwd: request.cwd,
+						modelRef: to,
+						thinking: level,
+						timeoutMs: EXTERNAL_ATTEMPT_TIMEOUT_MS,
+						spawn: this.deps.spawn,
+					});
+					if (!alive()) return;
+					if (attempt.exitCode === 0) {
+						this.store.update(id, { result: attempt.output, lastStep: `done on ${to}` });
+						this.settleOrDrain(id, TASK_STATUS.COMPLETED, null, live);
+						return;
+					}
+					const reason = attempt.timedOut ? `external attempt on ${to} timed out` : `external attempt on ${to} failed (exit code ${attempt.exitCode})`;
+					// The exact cause is unknown from an exit code, so a timeout cools the
+					// step down as one and any other failure only briefly, while `tried`
+					// already keeps this run off it for good.
+					cooldown.mark(to, attempt.timedOut ? TERMINAL_ERROR_CATEGORY.TIMEOUT : TERMINAL_ERROR_CATEGORY.PROVIDER_UNAVAILABLE, this.deps.now());
+					const following = next();
+					if (!following) return fail(reason);
+					pick = following;
+					this.store.update(id, { lastStep: `↪ ${pick.model}` });
+					continue;
+				}
+				const target = parseModelRef(to)!;
 				const switched = await this.send(id, { type: "set_model", provider: target.provider, modelId: target.id });
 				if (!alive()) return;
 				if (switched.success !== false) break;
-				const refused = `could not switch to ${pick.model}: ${String(switched.error ?? "rejected")}`;
+				const refused = `could not switch to ${to}: ${String(switched.error ?? "rejected")}`;
 				const following = next();
 				if (!following) return fail(refused);
 				pick = following;

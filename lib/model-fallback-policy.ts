@@ -138,9 +138,12 @@ export type ModelPick = { model: string | undefined; thinking?: ThinkingLevel; f
  * The model a run should use: the primary while it is usable and untried,
  * else the first chain step neither tried in this run nor cooling down.
  * Undefined when nothing is left. An undefined primary means "inherit".
+ * `skip` removes a model from every pick: the launch passes it so an external
+ * harness ref (S5), which Pi can never run as a child, never becomes the
+ * launch model.
  */
-export function pickModel(primary: string | undefined, chain: FallbackChain, state: { cooldown: ModelCooldown; now: number; tried?: ReadonlySet<string> }): ModelPick | undefined {
-	const usable = (model: string) => !state.tried?.has(model) && state.cooldown.available(model, state.now);
+export function pickModel(primary: string | undefined, chain: FallbackChain, state: { cooldown: ModelCooldown; now: number; tried?: ReadonlySet<string>; skip?: (model: string) => boolean }): ModelPick | undefined {
+	const usable = (model: string) => !state.tried?.has(model) && state.cooldown.available(model, state.now) && !state.skip?.(model);
 	if (primary === undefined ? !state.tried?.size : usable(primary)) return { model: primary, fallback: false };
 	for (const step of chain) {
 		if (step.model === primary || !usable(step.model)) continue;

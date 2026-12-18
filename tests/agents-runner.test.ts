@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { EventEmitter } from "node:events";
 import fs, { existsSync, readFileSync, statSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
@@ -10,6 +11,7 @@ import { createSessionScratchExtension } from "../extensions/session-scratch.ts"
 import { AGENT_MODE, parseAgentsConfig, resolveAgentProfile, type AgentDefinition } from "../lib/agents-config.ts";
 import { MISSING_TOOLS_NOTE_PREFIX, TASK_STATUS, TaskStore, THREAD_ITEM, type TaskRecord } from "../lib/agents-protocol.ts";
 import { AgentRunner, childArguments, JsonLines, piCommand, abortReasonText, REQUESTED_TOOLS_ENV, CHILD_SKILLS_CATALOG_ENV, CHILD_SKILLS_ALLOWLIST_ENV, VERDICT_GRACE_MS, VERIFY_BUDGET_MESSAGE, type ChildLike, type RunnerDeps, type RunnerHooks, type TaskRequest } from "../lib/agents-runner.ts";
+import { HARNESS_KINDS, type ExternalProcess } from "../lib/external-attempt.ts";
 import { fakeChild, type FakeChild } from "./agents-fake-child.ts";
 import { INTERACTIVE_HOST_ENV } from "../lib/rpc-host.ts";
 import { PATH_CONSENT_TITLE } from "../lib/path-consent-fence.ts";
@@ -32,6 +34,7 @@ interface Harness {
 	asks: Array<{ taskId: string; method: string }>;
 	finishes: string[];
 	spawnOptions: Array<{ command: string; args: string[]; env: NodeJS.ProcessEnv; stdio?: string[] }>;
+	externalAttempts: ExternalAttemptFixture[];
 	advance(ms: number): void;
 }
 
@@ -41,6 +44,7 @@ function harness(options: { resolvePi?: RunnerDeps["resolvePi"]; failStart?: boo
 	const asks: Harness["asks"] = [];
 	const finishes: string[] = [];
 	const spawnOptions: Harness["spawnOptions"] = [];
+	const externalAttempts: ExternalAttemptFixture[] = [];
 	let clock = 1000;
 	const deadlines = new Map<Harness["timers"][number], number>();
 	const deps: RunnerDeps = {
@@ -48,6 +52,13 @@ function harness(options: { resolvePi?: RunnerDeps["resolvePi"]; failStart?: boo
 		resolvePi: options.resolvePi,
 		spawn: (command, args, launchOptions) => {
 			if (options.failStart) throw new Error("fixture spawn failed");
+			if (HARNESS_KINDS.has(command)) {
+				// S5: a harness-kind fallback step spawns the external CLI through the same
+				// deps.spawn; the fixture records it and hands the fake back for driving.
+				const fake = fakeExternalProc();
+				externalAttempts.push({ command, args, cwd: launchOptions.cwd, env: launchOptions.env, ...fake });
+				return fake.proc as unknown as ChildLike;
+			}
 			spawnOptions.push({ command, args, env: launchOptions.env, stdio: launchOptions.stdio });
 			const fake = fakeChild({ exitOnKill: options.exitOnKill, exitOnStdinEnd: options.exitOnStdinEnd, pid: options.pid });
 			if (options.state !== undefined) {
@@ -86,7 +97,7 @@ function harness(options: { resolvePi?: RunnerDeps["resolvePi"]; failStart?: boo
 		onSuccessfulMutation: options.onSuccessfulMutation,
 		onFallback: options.onFallback,
 	});
-	return { store, runner, children, timers, asks, finishes, spawnOptions, advance(ms) {
+	return { store, runner, children, timers, asks, finishes, spawnOptions, externalAttempts, advance(ms) {
 		clock += ms;
 		for (const timer of timers) {
 			if (!timer.cancelled && deadlines.get(timer)! <= clock) {
@@ -2980,6 +2991,126 @@ test("a task cancelled after Pi accepted the new model records that model", asyn
 	const done = await h.runner.waitFor(task.id);
 	assert.equal(done.model, "fb-za/two");
 	assert.equal(done.fallbackFrom, "fb-z/one");
+});
+
+// S5: a fallback chain may step outside Pi onto an external harness runtime.
+// The runner never sends set_model for it: it spawns the headless CLI on the
+// task's cwd with the original prompt, and its output or failure settles the
+// step exactly like a Pi step's would.
+
+interface ExternalAttemptFixture {
+	command: string;
+	args: string[];
+	cwd: string;
+	env: NodeJS.ProcessEnv;
+	proc: ExternalProcess;
+	stdinText: string[];
+	signals: string[];
+	writeStdout(text: string): void;
+	close(code: number | null, signal?: NodeJS.Signals | null): void;
+}
+
+function fakeExternalProc(): Omit<ExternalAttemptFixture, "command" | "args" | "cwd" | "env"> {
+	const emitter = new EventEmitter();
+	const stdin = new PassThrough();
+	const stdout = new PassThrough();
+	const stderr = new PassThrough();
+	const stdinText: string[] = [];
+	const signals: string[] = [];
+	stdin.on("data", (chunk: Buffer) => stdinText.push(chunk.toString()));
+	const proc: ExternalProcess = {
+		stdin,
+		stdout,
+		stderr,
+		kill: (signal) => {
+			signals.push(String(signal ?? "SIGTERM"));
+			return true;
+		},
+		on: ((event: string, listener: (...args: unknown[]) => void) => {
+			emitter.on(event, listener);
+			return proc;
+		}) as ExternalProcess["on"],
+	};
+	return { proc, stdinText, signals, writeStdout: (text) => stdout.write(text), close: (code, signal = null) => emitter.emit("close", code, signal) };
+}
+
+test("S5: a quota failure falls to an external harness step, whose output completes the task", async () => {
+	const announced: Array<{ from: string; to: string; category: string }> = [];
+	const h = harness({ state: {}, onFallback: (_task, change) => { announced.push({ from: change.from, to: change.to, category: change.category }); } });
+	const task = h.runner.run(request({ model: { provider: "fb-ca", id: "one" }, fallbacks: [{ model: "claude/ext-1" }] }));
+	await tick();
+	h.children[0].emit(quotaEnd);
+	h.children[0].emit({ type: "agent_settled" });
+	await tick(); await tick();
+	assert.equal(h.externalAttempts.length, 1, "the harness CLI is spawned, not a Pi child");
+	assert.equal(h.spawnOptions.length, 1, "no second Pi child is launched");
+	const attempt = h.externalAttempts[0]!;
+	assert.equal(attempt.command, "claude");
+	assert.deepEqual(attempt.args, ["-p", "--output-format", "text", "--permission-mode", "acceptEdits", "--model", "ext-1"]);
+	assert.equal(attempt.cwd, "/repo", "the task's cwd is the attempt's cwd");
+	assert.equal(attempt.stdinText.join(""), "# Task\n\nMap the repo", "the original prompt is re-run from the start");
+	assert.deepEqual(h.children[0].written.filter((command) => command.type === "set_model"), [], "an external step never reaches set_model");
+	assert.deepEqual(announced, [{ from: "fb-ca/one", to: "claude/ext-1", category: "quota" }]);
+	attempt.writeStdout("mapped externally");
+	await tick();
+	attempt.close(0);
+	const finished = await h.runner.waitFor(task.id);
+	assert.equal(finished.status, TASK_STATUS.COMPLETED);
+	assert.equal(finished.result, "mapped externally", "the attempt's output is the task result");
+	assert.equal(finished.model, "claude/ext-1");
+});
+
+test("S5: a failed external attempt hands the run to the next Pi step", async () => {
+	const announced: string[] = [];
+	const h = harness({ state: {}, onFallback: (_task, change) => { announced.push(change.to); } });
+	const task = h.runner.run(request({ model: { provider: "fb-cb", id: "one" }, fallbacks: [{ model: "agy/ext-2", thinking: "low" }, { model: "fb-cc/three" }] }));
+	await tick();
+	h.children[0].emit(quotaEnd);
+	h.children[0].emit({ type: "agent_settled" });
+	await tick(); await tick();
+	assert.equal(h.externalAttempts.length, 1);
+	assert.equal(h.externalAttempts[0]!.command, "agy");
+	assert.ok(h.externalAttempts[0]!.args.includes("--effort"), "the step's effort is forwarded");
+	h.externalAttempts[0]!.writeStdout("lost");
+	h.externalAttempts[0]!.close(1);
+	await tick(); await tick();
+	assert.deepEqual(h.children[0].written.filter((command) => command.type === "set_model").map((command) => command.provider), ["fb-cc"], "the next Pi step gets its turn");
+	assert.deepEqual(announced, ["agy/ext-2", "fb-cc/three"]);
+	h.children[0].emit({ type: "agent_end", messages: [{ role: "assistant", content: [{ type: "text", text: "done on the Pi fallback" }], stopReason: "stop" }] });
+	h.children[0].emit({ type: "agent_settled" });
+	const finished = await h.runner.waitFor(task.id);
+	assert.equal(finished.status, TASK_STATUS.COMPLETED);
+	assert.equal(finished.result, "done on the Pi fallback");
+	assert.equal(finished.model, "fb-cc/three");
+});
+
+test("S5: an exhausted chain ending in a failed external attempt fails the task", async () => {
+	const h = harness({ state: {} });
+	const task = h.runner.run(request({ model: { provider: "fb-cd", id: "one" }, fallbacks: [{ model: "claude-code/ext-3" }] }));
+	await tick();
+	h.children[0].emit(quotaEnd);
+	h.children[0].emit({ type: "agent_settled" });
+	await tick(); await tick();
+	h.externalAttempts[0]!.close(3);
+	const finished = await h.runner.waitFor(task.id);
+	assert.equal(finished.status, TASK_STATUS.FAILED);
+	assert.match(finished.error ?? "", /external attempt on claude-code\/ext-3 failed \(exit code 3\)/);
+});
+
+test("S5: a launch never starts on a harness ref: the first Pi step launches instead", async () => {
+	const first = harness({ state: {} });
+	first.runner.run(request({ model: { provider: "fb-ce", id: "cool" }, fallbacks: [{ model: "fb-cg/hot" }] }));
+	await tick();
+	first.children[0].emit(quotaEnd);
+	first.children[0].emit({ type: "agent_settled" });
+	await tick(); await tick();
+	const next = harness({ state: {} });
+	next.runner.run(request({ model: { provider: "fb-ce", id: "cool" }, fallbacks: [{ model: "codex/ext-4" }, { model: "fb-cf/warm" }] }));
+	await tick();
+	const args = next.spawnOptions[0]!.args;
+	assert.equal(args[args.indexOf("--model") + 1], "fb-cf/warm:high", "the harness ref is skipped for a Pi provider at launch");
+	assert.equal(next.spawnOptions[0]!.command, "pi");
+	assert.equal(next.externalAttempts.length, 0);
 });
 
 // S19: a message to a child stuck in a command reaches it. Pi's `steer` waits
