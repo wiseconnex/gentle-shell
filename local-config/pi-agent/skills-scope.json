@@ -1,0 +1,30 @@
+{
+  "orchestrator": [
+    "writing-plans",
+    "executing-plans",
+    "dispatching-parallel-agents",
+    "subagent-driven-development",
+    "work-unit-commits",
+    "odd-protocol",
+    "brainstorming",
+    "orchestrator-handoff",
+    "session-handoff-inheritance",
+    "project-memory",
+    "grill-plan",
+    "branch-pr",
+    "github-pr-workflow",
+    "gitlab-ops",
+    "merge-reconciler",
+    "using-git-worktrees",
+    "issue-creation",
+    "hermes-agent",
+    "vpn-services",
+    "deploy-only-via-dokploy",
+    "skill-creator",
+    "gentle-ai",
+    "project-documentation",
+    "research-flow",
+    "skill-triage",
+    "agent-onboarding"
+  ]
+}

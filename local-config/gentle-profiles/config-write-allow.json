@@ -1,0 +1,7 @@
+{
+  "paths": [
+    "/home/wcnx/.pi/gentle-ai/profiles.json",
+    "/home/wcnx/.pi/gentle-ai/models.json",
+    "/home/wcnx/.pi/gentle-ai/profile-fallbacks.json"
+  ]
+}

@@ -1,0 +1,86 @@
+{
+  "orchestrator": {
+    "model": "nan/deepseek-v4-flash",
+    "thinking": "xhigh"
+  },
+  "architect": {
+    "model": "opus",
+    "thinking": "high"
+  },
+  "gentle-ai-explore": {
+    "model": "nan/deepseek-v4-flash",
+    "thinking": "low"
+  },
+  "gentle-ai-worker": {
+    "model": "nan/glm5.3-flash",
+    "thinking": "medium"
+  },
+  "gentle-ai-verify": {
+    "model": "openai-codex/gpt-6.2-sol",
+    "thinking": "high"
+  },
+  "review-risk": {
+    "model": "opus",
+    "thinking": "high"
+  },
+  "review-readability": {
+    "model": "nan/deepseek-v4-flash",
+    "thinking": "low"
+  },
+  "review-reliability": {
+    "model": "nan/glm5.3-flash",
+    "thinking": "high"
+  },
+  "review-reliability-ext": {
+    "model": "nan/deepseek-v4-pro",
+    "thinking": "high"
+  },
+  "review-resilience": {
+    "model": "nan/qwen4-max",
+    "thinking": "high"
+  },
+  "review-resilience-ext": {
+    "model": "nan/glm5.4",
+    "thinking": "high"
+  },
+  "review-refuter": {
+    "model": "openai-codex/gpt-6.2-sol",
+    "thinking": "high"
+  },
+  "review-validator": {
+    "model": "gemini-helium-high",
+    "thinking": "medium"
+  },
+  "jd-judge-a": {
+    "model": "opus",
+    "thinking": "high"
+  },
+  "jd-judge-b": {
+    "model": "gemini-4-neon-high",
+    "thinking": "high"
+  },
+  "jd-fix-agent": {
+    "model": "nan/glm5.4",
+    "thinking": "high"
+  },
+  "writer": {
+    "model": "nan/glm5.3-flash",
+    "thinking": "high"
+  },
+  "research-scout": {
+    "model": "gemini-helium-medium",
+    "thinking": "medium"
+  },
+  "research-analyst": {
+    "model": "openai-codex/gpt-6.2-sol",
+    "thinking": "high"
+  },
+  "research-verifier": {
+    "model": "nan/deepseek-v4-pro",
+    "thinking": "high"
+  },
+  "research-redactor": {
+    "model": "sonnet",
+    "thinking": "medium"
+  }
+}

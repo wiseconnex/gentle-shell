@@ -1,0 +1,391 @@
+#!/usr/bin/env python3
+"""agents-check — validate the Gentle AI specialist-agent fleet on this machine.
+
+Checks agent .md frontmatter, skills resolution, profiles.json rows,
+profile-fallbacks.json bucket policy, subagents.json registration, and the
+AGENTS.md delegation-routing block. Exit 0 = OK, 1 = at least one FAIL.
+Optional --json prints the results as JSON.
+"""
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+HOME = Path.home()
+AGENTS_DIR = HOME / ".pi/agent/agents"
+SUBAGENTS = HOME / ".pi/agent/subagents.json"
+SKILLS_SCOPE = HOME / ".pi/agent/skills-scope.json"
+AGENTS_MD = HOME / ".pi/agent/AGENTS.md"
+PROFILES = HOME / ".pi/gentle-ai/profiles.json"
+FALLBACKS = HOME / ".pi/gentle-ai/profile-fallbacks.json"
+MIRROR = HOME / "Documents/gentle-profiles"
+SKILL_ROOTS = [
+    HOME / ".agents/skills",
+    HOME / ".pi/agent/skills",
+    HOME / ".pi/agent/npm/node_modules/gentle-pi/skills",
+    HOME / ".gentle-shell/current/node_modules/gentle-pi/skills",
+]
+TAIL_BUCKETS = {"openrouter", "nvidia"}
+STALE = "~z-ai/glm-latest:free"
+AGY_SHAPE = re.compile(
+    r"^(gemini-(helium|4-neon|4-carbon|4-hydrogen)-|claude-(opus|sonnet)-5-5-)"
+    r"(low|medium|high|xhigh)$"
+)
+RESULTS = []  # (status, msg)
+
+
+def emit(status, msg):
+    RESULTS.append((status, msg))
+
+
+def ok(msg):
+    emit("OK", msg)
+
+
+def warn(msg):
+    emit("WARN", msg)
+
+
+def fail(msg):
+    emit("FAIL", msg)
+
+
+def load_json(path):
+    try:
+        return json.loads(path.read_text())
+    except Exception as e:  # missing or unparsable
+        return {"__error__": str(e)}
+
+
+def parse_frontmatter(text):
+    """Return (scalar dict, list dict) for a simple `---` fenced frontmatter."""
+    lines = text.splitlines()
+    if not lines or lines[0].strip() != "---":
+        return None, {}
+    end = None
+    for i in range(1, len(lines)):
+        if lines[i].strip() == "---":
+            end = i
+            break
+    if end is None:
+        return None, {}
+    scalars, lists, key = {}, {}, None
+    for line in lines[1:end]:
+        m = re.match(r"^([A-Za-z_][\w-]*):\s?(.*)$", line)
+        if m:
+            key = m.group(1)
+            scalars[key] = m.group(2).strip()
+            continue
+        m = re.match(r"^\s+-\s+(.*)$", line)
+        if m and key is not None:
+            lists.setdefault(key, []).append(m.group(1).strip())
+    return scalars, lists
+
+
+def build_skill_index():
+    """Map skill frontmatter name -> SKILL.md path (dir names differ from names)."""
+    index = {}
+    for root in SKILL_ROOTS:
+        if not root.is_dir():
+            continue
+        for skill_md in root.glob("*/SKILL.md"):
+            scalars, _ = parse_frontmatter(skill_md.read_text(errors="replace"))
+            name = scalars.get("name") or skill_md.parent.name
+            index.setdefault(name, skill_md)
+    return index
+
+
+def model_bucket(model):
+    """Quota bucket for a model id, per the approved bucket policy."""
+    base = model
+    provider = None
+    if "/" in model:
+        provider, base = model.split("/", 1)
+    if provider == "agy":
+        if any(s in base for s in ("gemini", "helium", "neon", "carbon", "hydrogen")):
+            return "agy-gemini"
+        if "claude" in base:
+            return "agy-claude"
+        return "agy-unknown"
+    if provider in ("nan", "openai-codex", "openrouter", "nvidia", "codex"):
+        return provider
+    if provider == "claude" or base in ("opus", "sonnet", "haiku"):
+        return "claude"
+    if AGY_SHAPE.match(base) or base.startswith(("gemini-", "claude-")):
+        return "agy-gemini" if base.startswith("gemini-") else "agy-claude"
+    return "unknown"
+
+
+def model_shape_ok(model):
+    if "/" in model:
+        return True
+    if model in ("opus", "sonnet", "haiku"):
+        return True
+    return bool(AGY_SHAPE.match(model) or model.startswith(("gemini-", "claude-")))
+
+
+def load_agy_models():
+    if not shutil.which("agy"):
+        return None
+    try:
+        out = subprocess.run(
+            ["agy", "models"], capture_output=True, text=True, timeout=20
+        )
+        ids = set()
+        for line in out.stdout.splitlines():
+            parts = line.split("\t")
+            if parts and re.match(r"^[a-z0-9-]+$", parts[0].strip()):
+                ids.add(parts[0].strip())
+        return ids
+    except Exception:
+        return None
+
+
+def check_agents(skill_index, sub):
+    runtime = sub.get("runtime", {}) if "__error__" not in sub else {}
+    mprofs = sub.get("model_profiles", {}) if "__error__" not in sub else {}
+    agents = {}
+    for md in sorted(AGENTS_DIR.glob("*.md")):
+        scalars, lists = parse_frontmatter(md.read_text(errors="replace"))
+        if scalars is None:
+            fail(f"{md.name}: no parseable frontmatter")
+            continue
+        name = scalars.get("name") or md.stem
+        agents[name] = scalars
+        where = f"agents/{md.name}"
+        for req in ("name", "description", "model"):
+            if not scalars.get(req):
+                fail(f"{where}: missing frontmatter `{req}`")
+        fm_ext = scalars.get("runtime") == "external"
+        sub_ext = name in runtime
+        is_ext = fm_ext or sub_ext
+        if is_ext:
+            launcher = scalars.get("launcher")
+            if not launcher:
+                fail(f"{where}: external agent missing frontmatter `launcher`")
+            if not fm_ext and sub_ext:
+                warn(
+                    f"{where}: subagents.json has a runtime entry but frontmatter "
+                    "lacks `runtime: external` (drift)"
+                )
+            if fm_ext and not sub_ext:
+                fail(f"{where}: external agent missing subagents.json runtime entry")
+            if fm_ext and sub_ext and runtime[name].get("launcher") not in (None, launcher):
+                warn(
+                    f"{where}: launcher mismatch frontmatter={launcher!r} vs "
+                    f"subagents.json={runtime[name].get('launcher')!r}"
+                )
+            if scalars.get("sandbox") is None or scalars.get("timeout") is None:
+                warn(f"{where}: external agent missing `sandbox` and/or `timeout`")
+        else:
+            if not scalars.get("tools") and not lists.get("tools"):
+                fail(f"{where}: Pi agent missing `tools`")
+            skills = [
+                s.strip()
+                for s in (scalars.get("skills") or "").split(",")
+                if s.strip() and s.strip().lower() != "none"
+            ]
+            missing = sorted(s for s in skills if s not in skill_index)
+            if missing:
+                fail(f"{where}: unresolved `skills:` names: {', '.join(missing)}")
+            else:
+                ok(f"{where}: {len(skills)} skills resolve")
+        if is_ext:
+            body = md.read_text(errors="replace")
+            sec = body.split("## Skills available in this fleet", 1)
+            if len(sec) == 2:
+                paths = re.findall(r"^\s*[-*]\s+(\S+\.md)\s*$", sec[1], re.M)
+                bad = [p for p in paths if not Path(p).is_file()]
+                if bad:
+                    fail(f"{where}: fleet-skill paths missing on disk: {bad}")
+                else:
+                    ok(f"{where}: fleet-skill section OK ({len(paths)} paths)")
+        # profiles + model_profiles rows checked later
+    return agents, runtime, mprofs
+
+
+def check_subagents(agents, runtime, mprofs):
+    for name, entry in runtime.items():
+        if name not in agents:
+            warn(f"subagents.json: runtime entry for `{name}` has no agents/*.md")
+        elif entry.get("kind") != "external":
+            warn(f"subagents.json: runtime.{name} kind is {entry.get('kind')!r}")
+    for name in agents:
+        if name not in runtime and agents[name].get("runtime") == "external":
+            fail(f"subagents.json: external agent `{name}` has no runtime entry")
+        if name not in mprofs:
+            fail(f"subagents.json: model_profiles missing `{name}`")
+        elif not mprofs[name].get("effort"):
+            warn(f"subagents.json: model_profiles.{name} missing `effort`")
+
+
+def check_profiles(agents, mprofs):
+    data = load_json(PROFILES)
+    if "__error__" in data:
+        fail(f"~/.pi/gentle-ai/profiles.json unreadable: {data['__error__']}")
+        return
+    active = data.get("active", "current")
+    rows = data.get("profiles", {}).get(active, {})
+    for name in agents:
+        if name not in rows:
+            fail(f"profiles.json: no row for agent `{name}`")
+        elif not model_shape_ok(rows[name].get("model", "")):
+            warn(
+                f"profiles.json: `{name}` model id looks unknown: "
+                f"{rows[name].get('model')!r}"
+            )
+    for name in mprofs:
+        if name not in rows:
+            fail(f"profiles.json: model_profiles references `{name}` with no row")
+    mirror = MIRROR / "profiles.json"
+    if mirror.is_file():
+        mdata = load_json(mirror)
+        if "__error__" not in mdata and mdata.get("profiles") != data.get("profiles"):
+            warn("profiles.json differs from ~/Documents/gentle-profiles mirror")
+        else:
+            ok("profiles.json mirror in sync")
+    else:
+        warn(f"profiles.json mirror missing: {mirror}")
+
+
+def check_fallbacks(agents):
+    data = load_json(FALLBACKS)
+    if "__error__" in data:
+        fail(f"~/.pi/gentle-ai/profile-fallbacks.json unreadable: {data['__error__']}")
+        return
+    chains = data.get("profiles", {}).get("current", {})
+    pactive = "current"
+    pdata = load_json(PROFILES)
+    if "__error__" not in pdata:
+        pactive = pdata.get("active", "current")
+    prows = pdata.get("profiles", {}).get(pactive, {}) if "__error__" not in pdata else {}
+    for name in sorted(set(list(agents) + list(prows))):
+        chain = chains.get(name)
+        if chain is None:
+            warn(f"profile-fallbacks.json: no chain for `{name}`")
+            continue
+        steps = [s.get("model", "") for s in chain]
+        primary = prows.get(name, {}).get("model", "")
+        full = [primary] + steps if primary else steps
+        if any(STALE in m for m in full):
+            fail(f"fallbacks[{name}]: stale `{STALE}` present")
+        buckets = [model_bucket(m) for m in full]
+        n_tail = 0
+        for b in reversed(buckets[1:]):
+            if b in TAIL_BUCKETS:
+                n_tail += 1
+            else:
+                break
+        head = full[: len(full) - n_tail] if n_tail else full
+        head_buckets = [model_bucket(m) for m in head]
+        dupes = sorted({b for b in head_buckets if head_buckets.count(b) > 1})
+        if dupes:
+            fail(f"fallbacks[{name}]: duplicate bucket(s) in primary+non-tail steps: {dupes}")
+        if any(model_bucket(m) in TAIL_BUCKETS for m in head[1:]):
+            fail(f"fallbacks[{name}]: openrouter/nvidia step outside the tail position")
+        if not dupes and all(model_bucket(m) not in TAIL_BUCKETS for m in head[1:]):
+            ok(f"fallbacks[{name}]: bucket policy clean ({' -> '.join(buckets)})")
+        for m in full:
+            if m and not model_shape_ok(m):
+                warn(f"fallbacks[{name}]: model id looks unknown: {m!r}")
+    mirror = MIRROR / "profile-fallbacks.json"
+    if mirror.is_file():
+        mdata = load_json(mirror)
+        if "__error__" not in mdata and mdata.get("profiles") != data.get("profiles"):
+            warn("profile-fallbacks.json differs from ~/Documents/gentle-profiles mirror")
+        else:
+            ok("profile-fallbacks.json mirror in sync")
+    else:
+        warn(f"profile-fallbacks.json mirror missing: {mirror}")
+
+
+def check_agents_md(agents):
+    text = AGENTS_MD.read_text(errors="replace") if AGENTS_MD.is_file() else ""
+    m = re.search(
+        r"<!-- delegation-routing:begin -->\n(.*?)<!-- delegation-routing:end -->",
+        text,
+        re.S,
+    )
+    block = m.group(1) if m else ""
+    if not block:
+        fail("AGENTS.md: delegation-routing block not found")
+        return
+    for name in sorted(agents):
+        if not re.search(rf"(?<![\w-]){re.escape(name)}(?![\w-])", block):
+            fail(f"AGENTS.md delegation-routing: no row mentioning `{name}`")
+        else:
+            ok(f"AGENTS.md delegation-routing mentions `{name}`")
+
+
+def check_skills_scope(skill_index):
+    data = load_json(SKILLS_SCOPE)
+    if "__error__" in data:
+        fail(f"~/.pi/agent/skills-scope.json unreadable: {data['__error__']}")
+        return
+    names = data.get("orchestrator", [])
+    missing = sorted(n for n in names if n not in skill_index)
+    if missing:
+        fail(f"skills-scope.json: unresolved orchestrator skills: {', '.join(missing)}")
+    else:
+        ok(f"skills-scope.json: {len(names)} orchestrator skills resolve")
+
+
+def check_agy_models(agents):
+    ids = load_agy_models()
+    if ids is None:
+        warn("agy unavailable or `agy models` failed — best-effort model check skipped")
+        return
+    checked = 0
+    for name, sc in sorted(agents.items()):
+        if sc.get("runtime") != "external":
+            continue
+        model = (sc.get("model") or "").removeprefix("agy/")
+        if not model or "/" in model or model in ("opus", "sonnet", "haiku"):
+            continue
+        checked += 1
+        if model not in ids:
+            warn(f"`{name}` external model `{model}` not in agy models list")
+    ok(f"agy models cross-check done ({checked} external agy ids)")
+
+
+def main():
+    as_json = "--json" in sys.argv
+    sub = load_json(SUBAGENTS)
+    if "__error__" in sub:
+        fail(f"~/.pi/agent/subagents.json unreadable: {sub['__error__']}")
+    skill_index = build_skill_index()
+    agents, runtime, mprofs = check_agents(skill_index, sub)
+    check_subagents(agents, runtime, mprofs)
+    check_profiles(agents, mprofs)
+    check_fallbacks(agents)
+    check_agents_md(agents)
+    check_skills_scope(skill_index)
+    check_agy_models(agents)
+    counts = {s: sum(1 for st, _ in RESULTS if st == s) for s in ("OK", "WARN", "FAIL")}
+    if as_json:
+        print(
+            json.dumps(
+                {
+                    "summary": counts,
+                    "exit": 1 if counts["FAIL"] else 0,
+                    "results": [{"status": s, "message": m} for s, m in RESULTS],
+                },
+                indent=2,
+                ensure_ascii=False,
+            )
+        )
+    else:
+        for s, m in RESULTS:
+            print(f"[{s}] {m}")
+        print(
+            f"\nSummary: {counts['OK']} OK, {counts['WARN']} WARN, "
+            f"{counts['FAIL']} FAIL"
+        )
+    sys.exit(1 if counts["FAIL"] else 0)
+
+
+if __name__ == "__main__":
+    main()
