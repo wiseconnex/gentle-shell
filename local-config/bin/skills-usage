@@ -1,0 +1,245 @@
+#!/usr/bin/env -S node
+// skills-usage — report which global skills were used vs never used, over a period.
+// Usage: skills-usage [--days N] [--since YYYY-MM-DD] [--json] [--never] [--top N]
+//
+// Data source: Pi session transcripts (*.jsonl) under ~/.pi/agent/sessions/** and
+// ~/.gentle-shell/** (node_modules / test fixtures excluded). A skill counts as
+// USED when a tool call in a session references '.../skills/<dir>/SKILL.md'
+// (e.g. a `read` of its SKILL.md). System-prompt skill-registry injections are
+// NOT counted (they are not tool calls).
+import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { join, dirname, basename, sep } from 'node:path';
+import { homedir } from 'node:os';
+
+const HOME = homedir();
+const SKILL_RE = /\/skills\/([A-Za-z0-9_.-]+)\/SKILL\.md/g;
+
+// ---------- args ----------
+const args = process.argv.slice(2);
+const opt = { days: null, since: null, json: false, never: false, top: null, help: false };
+for (let i = 0; i < args.length; i++) {
+  const a = args[i];
+  if (a === '--days') opt.days = Number(args[++i]);
+  else if (a === '--since') opt.since = args[++i];
+  else if (a === '--json') opt.json = true;
+  else if (a === '--never') opt.never = true;
+  else if (a === '--top') opt.top = Number(args[++i]);
+  else if (a === '-h' || a === '--help') opt.help = true;
+  else { console.error(`Unknown argument: ${a}`); process.exit(2); }
+}
+if (opt.help) {
+  console.log(`skills-usage — global skill usage report
+
+Usage: skills-usage [--days N] [--since YYYY-MM-DD] [--json] [--never] [--top N]
+
+  --days N        look back the last N days (e.g. --days 180 = 6 months)
+  --since DATE    look back since YYYY-MM-DD (wins over --days if later)
+  --json          machine-readable JSON output
+  --never         print only the NEVER USED list
+  --top N         limit the used table to the N most used skills
+  -h, --help      this help
+
+Default period: all time. Exit code 0 on success.`);
+  process.exit(0);
+}
+
+// ---------- period ----------
+const now = new Date();
+let start = null;
+if (opt.days != null && Number.isFinite(opt.days) && opt.days > 0) {
+  start = new Date(now.getTime() - opt.days * 86400000);
+}
+if (opt.since) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(opt.since)) {
+    console.error('--since expects YYYY-MM-DD'); process.exit(2);
+  }
+  const s = new Date(`${opt.since}T00:00:00`);
+  if (isNaN(s)) { console.error('--since date not parseable'); process.exit(2); }
+  start = start && s < start ? start : s;
+}
+
+// ---------- inventory: global skills ----------
+// Reads the frontmatter `name:` of each SKILL.md (registry display name);
+// falls back to the directory name. Match key for usage is the directory name,
+// because tool calls reference filesystem paths .../skills/<dir>/SKILL.md.
+function readFrontmatterName(p) {
+  try {
+    const head = readFileSync(p, 'utf8').slice(0, 4000);
+    const m = head.match(/^name:\s*(.+)$/m);
+    return m ? m[1].trim() : null;
+  } catch { return null; }
+}
+
+const inventory = new Map(); // dir -> {dir, name, source}
+function addInventoryDir(root, source) {
+  let entries;
+  try { entries = readdirSync(root, { withFileTypes: true }); } catch { return; }
+  for (const e of entries) {
+    if (e.isFile()) continue;
+    let isDir = e.isDirectory();
+    if (!isDir && e.isSymbolicLink()) {
+      try { isDir = statSync(join(root, e.name)).isDirectory(); } catch { continue; }
+    }
+    if (!isDir) continue;
+    const dir = e.name;
+    if (dir.startsWith('_') || dir.startsWith('.')) continue;
+    const sm = join(root, dir, 'SKILL.md');
+    try { statSync(sm); } catch { continue; }
+    if (!inventory.has(dir)) {
+      inventory.set(dir, { dir, name: readFrontmatterName(sm) || dir, source });
+    }
+  }
+}
+
+addInventoryDir(join(HOME, '.agents', 'skills'), '~/.agents/skills');
+addInventoryDir(join(HOME, '.pi', 'agent', 'skills'), '~/.pi/agent/skills');
+// gentle-pi package skills: active npm install + current gentle-shell version (deduped by dir)
+addInventoryDir(join(HOME, '.pi', 'agent', 'npm', 'node_modules', 'gentle-pi', 'skills'), 'gentle-pi package');
+addInventoryDir(join(HOME, '.gentle-shell', 'current', 'node_modules', 'gentle-pi', 'skills'), 'gentle-pi package');
+// pi-btw package skill
+addInventoryDir(join(HOME, '.pi', 'agent', 'npm', 'node_modules', 'pi-btw', 'skills'), 'pi-btw');
+
+// ---------- session transcripts ----------
+function* walkJsonl(dir, depth = 0) {
+  if (depth > 8) return;
+  let entries;
+  try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return; }
+  for (const e of entries) {
+    const p = join(dir, e.name);
+    if (e.isDirectory()) {
+      if (e.name === 'node_modules' || e.name.startsWith('.')) continue;
+      yield* walkJsonl(p, depth + 1);
+    } else if (e.isFile() && e.name.endsWith('.jsonl')) {
+      yield p;
+    }
+  }
+}
+
+const sessionRoots = [join(HOME, '.pi', 'agent', 'sessions'), join(HOME, '.gentle-shell')];
+const events = new Map(); // dir -> {uses, sessions:Set, lastUsed:Date|null, firstSeen:Date|null}
+let sessionsScanned = 0, sessionsWithHits = 0, totalHits = 0;
+
+function record(dir, ts, session) {
+  let e = events.get(dir);
+  if (!e) { e = { uses: 0, sessions: new Set(), lastUsed: null, firstSeen: null }; events.set(dir, e); }
+  e.uses++;
+  e.sessions.add(session);
+  if (ts) {
+    if (!e.lastUsed || ts > e.lastUsed) e.lastUsed = ts;
+    if (!e.firstSeen || ts < e.firstSeen) e.firstSeen = ts;
+  }
+  totalHits++;
+}
+
+for (const root of sessionRoots) {
+  for (const file of walkJsonl(root)) {
+    // skip gentle-shell internals (test fixtures under node_modules, versions store)
+    if (file.includes(`${sep}node_modules${sep}`) || file.includes(`${sep}versions${sep}`)) continue;
+    sessionsScanned++;
+    let sessionTs = null, sessionHits = 0;
+    let sessionId = basename(file).replace(/\.jsonl$/, '');
+    try {
+      const lines = readFileSync(file, 'utf8').split('\n');
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        let o; try { o = JSON.parse(line); } catch { continue; }
+        const ts = o.timestamp ? new Date(o.timestamp) : null;
+        if (!sessionTs && ts) sessionTs = ts;
+        const msg = o.message;
+        if (!msg || !Array.isArray(msg.content)) continue;
+        for (const item of msg.content) {
+          if (!item || item.type !== 'toolCall') continue;
+          let s; try { s = JSON.stringify(item.arguments ?? {}); } catch { continue; }
+          s = s.replace(/\\\\/g, '\\'); // tolerate escaped paths
+          SKILL_RE.lastIndex = 0;
+          let m;
+          while ((m = SKILL_RE.exec(s))) {
+            record(m[1], ts || sessionTs, sessionId);
+            sessionHits++;
+          }
+        }
+      }
+    } catch { continue; }
+    if (sessionHits > 0) sessionsWithHits++;
+  }
+}
+
+// ---------- period filter ----------
+const inPeriod = (d) => !start || (d && d >= start);
+const used = [];
+for (const [dir, e] of events) {
+  const last = e.lastUsed || e.firstSeen;
+  if (inPeriod(last)) used.push({ dir, ...e, sessions: e.sessions.size });
+}
+used.sort((a, b) => b.uses - a.uses || b.sessions - a.sessions || (b.lastUsed?.getTime() || 0) - (a.lastUsed?.getTime() || 0));
+
+const usedDirs = new Set(used.map(u => u.dir));
+const neverUsed = [...inventory.values()]
+  .filter(s => !usedDirs.has(s.dir))
+  .sort((a, b) => a.name.localeCompare(b.name));
+
+const invUsed = used.filter(u => inventory.has(u.dir));
+const totals = {
+  generatedAt: now.toISOString(),
+  period: start ? `${start.toISOString().slice(0, 10)} → ${now.toISOString().slice(0, 10)}` : 'all time',
+  inventorySkills: inventory.size,
+  usedSkillsInPeriod: invUsed.length,
+  neverUsedInPeriod: neverUsed.length,
+  totalUses: used.reduce((n, u) => n + u.uses, 0),
+  sessionsScanned,
+  sessionsWithSkillReads: sessionsWithHits,
+};
+
+// ---------- output ----------
+const fmtDate = (d) => d ? d.toISOString().replace('T', ' ').slice(0, 16) : '?';
+const displayName = (dir) => {
+  const inv = inventory.get(dir);
+  return inv ? (inv.name === dir ? dir : `${inv.name} (${dir})`) : `${dir} [not in global inventory]`;
+};
+
+if (opt.json) {
+  console.log(JSON.stringify({
+    ...totals,
+    used: used.map(u => ({
+      skill: u.dir, name: inventory.get(u.dir)?.name || null,
+      source: inventory.get(u.dir)?.source || 'other (project/local)',
+      uses: u.uses, sessions: u.sessions, lastUsed: u.lastUsed ? u.lastUsed.toISOString() : null,
+    })),
+    neverUsed: neverUsed.map(s => ({ skill: s.dir, name: s.name, source: s.source })),
+  }, null, 2));
+  process.exit(0);
+}
+
+const truncate = (s, n) => s.length > n ? s.slice(0, n - 1) + '…' : s;
+const pad = (s, n) => (s.length >= n ? truncate(s, n) : s + ' '.repeat(n - s.length));
+const padL = (s, n) => ' '.repeat(Math.max(0, n - String(s).length)) + s;
+
+if (!opt.never) {
+  console.log(`Skill usage report — period: ${totals.period}`);
+  console.log(`Sources: ${sessionsScanned} session transcripts scanned (${sessionsWithHits} contained skill reads)`);
+  console.log('');
+  const rows = opt.top ? used.slice(0, opt.top) : used;
+  console.log(`${pad('SKILL', 44)} | ${padL('USES', 6)} | ${padL('SESSIONS', 8)} | LAST_USED`);
+  console.log('-'.repeat(44 + 3 + 6 + 3 + 8 + 3 + 16));
+  for (const u of rows) {
+    console.log(`${pad(displayName(u.dir), 44)} | ${padL(u.uses, 6)} | ${padL(u.sessions, 8)} | ${fmtDate(u.lastUsed)}`);
+  }
+  if (!rows.length) console.log('(no skills used in period)');
+  const shown = rows.reduce((n, u) => n + u.uses, 0);
+  const shownSessions = rows.reduce((n, u) => n + u.sessions, 0);
+  console.log('-'.repeat(44 + 3 + 6 + 3 + 8 + 3 + 16));
+  console.log(`${pad(opt.top && rows.length < used.length ? `TOTAL (top ${rows.length} of ${used.length} used)` : 'TOTAL', 44)} | ${padL(shown, 6)} | ${padL(shownSessions, 8)} |`);
+  console.log(`Skills in global inventory: ${inventory.size} · used in period: ${invUsed.length} · never used in period: ${neverUsed.length}`);
+}
+
+// never-used section
+if (!opt.never) console.log('\n================ NEVER USED in period ================');
+else console.log(`NEVER USED — period: ${totals.period}`);
+if (neverUsed.length === 0) console.log('(none — every global skill was used)');
+else {
+  for (const s of neverUsed) {
+    console.log(`  ${pad(s.name, 44)} ${s.source}`);
+  }
+  console.log(`\n  ${neverUsed.length} skill(s) never used${start ? ' in period' : ''}`);
+}
+process.exit(0);

@@ -1,0 +1,118 @@
+{
+	"runtime": {
+		"architect": {
+			"kind": "external",
+			"launcher": "claude"
+		},
+		"review-validator": {
+			"kind": "external",
+			"launcher": "agy"
+		},
+		"jd-judge-b": {
+			"kind": "external",
+			"launcher": "agy"
+		},
+		"review-risk": {
+			"kind": "external",
+			"launcher": "claude"
+		},
+		"jd-judge-a": {
+			"kind": "external",
+			"launcher": "claude"
+		},
+		"research-scout": {
+			"kind": "external",
+			"launcher": "agy"
+		},
+		"research-redactor": {
+			"kind": "external",
+			"launcher": "claude"
+		},
+		"frontend": {
+			"kind": "external",
+			"launcher": "agy"
+		}
+	},
+	"model_profiles": {
+		"jd-judge-a": {
+			"model": "opus",
+			"effort": "high"
+		},
+		"jd-judge-b": {
+			"model": "gemini-4-neon-high",
+			"effort": "high"
+		},
+		"jd-fix-agent": {
+			"model": "nan/glm5.4",
+			"effort": "high"
+		},
+		"architect": {
+			"model": "opus",
+			"effort": "high"
+		},
+		"gentle-ai-explore": {
+			"model": "nan/deepseek-v4-flash",
+			"effort": "low"
+		},
+		"gentle-ai-verify": {
+			"model": "openai-codex/gpt-6.2-sol",
+			"effort": "high"
+		},
+		"gentle-ai-worker": {
+			"model": "nan/glm5.3-flash",
+			"effort": "medium"
+		},
+		"review-readability": {
+			"model": "nan/deepseek-v4-flash",
+			"effort": "low"
+		},
+		"review-reliability": {
+			"model": "nan/glm5.3-flash",
+			"effort": "high"
+		},
+		"review-reliability-ext": {
+			"model": "nan/deepseek-v4-pro",
+			"effort": "high"
+		},
+		"review-resilience": {
+			"model": "nan/qwen4-max",
+			"effort": "high"
+		},
+		"review-resilience-ext": {
+			"model": "nan/glm5.4",
+			"effort": "high"
+		},
+		"review-risk": {
+			"model": "opus",
+			"effort": "high"
+		},
+		"writer": {
+			"model": "nan/glm5.3-flash",
+			"effort": "high"
+		},
+		"research-scout": {
+			"model": "gemini-helium-medium",
+			"effort": "medium"
+		},
+		"research-analyst": {
+			"model": "openai-codex/gpt-6.2-sol",
+			"effort": "high"
+		},
+		"research-verifier": {
+			"model": "nan/deepseek-v4-pro",
+			"effort": "high"
+		},
+		"research-redactor": {
+			"model": "sonnet",
+			"effort": "medium"
+		},
+		"frontend": {
+			"model": "gemini-4-neon-high",
+			"effort": "high"
+		},
+		"cybersecurity": {
+			"model": "nan/glm5.4",
+			"effort": "high"
+		}
+	}
+}

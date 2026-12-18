@@ -1,0 +1,266 @@
+{
+  "kind": "gentle-pi.profile_model_fallbacks",
+  "version": 1,
+  "profiles": {
+    "current": {
+      "orchestrator": [
+        {
+          "model": "openai-codex/gpt-6.2-sol",
+          "thinking": "xhigh"
+        },
+        {
+          "model": "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
+          "thinking": "xhigh"
+        }
+      ],
+      "architect": [
+        {
+          "model": "agy/claude-opus-5-5-high",
+          "thinking": "high"
+        },
+        {
+          "model": "agy/gemini-4-neon-high",
+          "thinking": "high"
+        }
+      ],
+      "gentle-ai-explore": [
+        {
+          "model": "openai-codex/gpt-6.1-terra",
+          "thinking": "low"
+        },
+        {
+          "model": "openrouter/nvidia/nemotron-3.5-lightning:free",
+          "thinking": "low"
+        }
+      ],
+      "gentle-ai-worker": [
+        {
+          "model": "openai-codex/gpt-6.2-sol",
+          "thinking": "medium"
+        },
+        {
+          "model": "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
+          "thinking": "medium"
+        }
+      ],
+      "gentle-ai-verify": [
+        {
+          "model": "nan/deepseek-v4-pro",
+          "thinking": "high"
+        },
+        {
+          "model": "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
+          "thinking": "high"
+        }
+      ],
+      "review-risk": [
+        {
+          "model": "agy/claude-opus-5-5-high",
+          "thinking": "high"
+        },
+        {
+          "model": "agy/gemini-4-neon-high",
+          "thinking": "high"
+        }
+      ],
+      "review-readability": [
+        {
+          "model": "openai-codex/gpt-6.1-terra",
+          "thinking": "low"
+        },
+        {
+          "model": "openrouter/nvidia/nemotron-3.5-lightning:free",
+          "thinking": "low"
+        }
+      ],
+      "review-reliability": [
+        {
+          "model": "openai-codex/gpt-6.2-sol",
+          "thinking": "high"
+        },
+        {
+          "model": "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
+          "thinking": "high"
+        }
+      ],
+      "review-reliability-ext": [
+        {
+          "model": "openai-codex/gpt-6.2-sol",
+          "thinking": "high"
+        },
+        {
+          "model": "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
+          "thinking": "high"
+        }
+      ],
+      "review-resilience": [
+        {
+          "model": "openai-codex/gpt-6.2-sol",
+          "thinking": "high"
+        },
+        {
+          "model": "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
+          "thinking": "high"
+        }
+      ],
+      "review-resilience-ext": [
+        {
+          "model": "openai-codex/gpt-6.2-sol",
+          "thinking": "high"
+        },
+        {
+          "model": "openrouter/nvidia/nemotron-3.5-super-vl:free",
+          "thinking": "high"
+        }
+      ],
+      "review-refuter": [
+        {
+          "model": "nan/deepseek-v4-pro",
+          "thinking": "high"
+        },
+        {
+          "model": "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
+          "thinking": "high"
+        }
+      ],
+      "review-validator": [
+        {
+          "model": "claude/sonnet",
+          "thinking": "medium"
+        },
+        {
+          "model": "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
+          "thinking": "medium"
+        },
+        {
+          "model": "nvidia/nvidia/nemotron-3-ultra-550b-a55b",
+          "thinking": "medium"
+        }
+      ],
+      "jd-judge-a": [
+        {
+          "model": "agy/claude-opus-5-5-high",
+          "thinking": "high"
+        },
+        {
+          "model": "agy/gemini-4-neon-high",
+          "thinking": "high"
+        }
+      ],
+      "jd-judge-b": [
+        {
+          "model": "claude/opus",
+          "thinking": "high"
+        },
+        {
+          "model": "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
+          "thinking": "high"
+        },
+        {
+          "model": "nvidia/nvidia/nemotron-3-ultra-550b-a55b",
+          "thinking": "high"
+        }
+      ],
+      "jd-fix-agent": [
+        {
+          "model": "openai-codex/gpt-6.2-sol",
+          "thinking": "high"
+        },
+        {
+          "model": "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
+          "thinking": "high"
+        }
+      ],
+      "writer": [
+        {
+          "model": "openai-codex/gpt-6.2-sol",
+          "thinking": "high"
+        },
+        {
+          "model": "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
+          "thinking": "high"
+        }
+      ],
+      "research-scout": [
+        {
+          "model": "claude/sonnet",
+          "thinking": "medium"
+        },
+        {
+          "model": "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
+          "thinking": "medium"
+        },
+        {
+          "model": "nvidia/nvidia/nemotron-3-ultra-550b-a55b",
+          "thinking": "medium"
+        }
+      ],
+      "research-analyst": [
+        {
+          "model": "nan/deepseek-v4-pro",
+          "thinking": "high"
+        },
+        {
+          "model": "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
+          "thinking": "high"
+        }
+      ],
+      "research-verifier": [
+        {
+          "model": "openai-codex/gpt-6.2-sol",
+          "thinking": "high"
+        },
+        {
+          "model": "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
+          "thinking": "high"
+        }
+      ],
+      "research-redactor": [
+        {
+          "model": "agy/claude-sonnet-5-5-medium",
+          "thinking": "medium"
+        },
+        {
+          "model": "agy/gemini-4-neon-high",
+          "thinking": "medium"
+        }
+      ],
+      "frontend": [
+        {
+          "model": "claude/opus",
+          "thinking": "high"
+        },
+        {
+          "model": "openai-codex/gpt-6.2-sol",
+          "thinking": "high"
+        },
+        {
+          "model": "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
+          "thinking": "high"
+        },
+        {
+          "model": "nvidia/nvidia/nemotron-3-ultra-550b-a55b",
+          "thinking": "high"
+        }
+      ],
+      "cybersecurity": [
+        {
+          "model": "openai-codex/gpt-6.3-astra",
+          "thinking": "high"
+        },
+        {
+          "model": "agy/gemini-4-neon-high",
+          "thinking": "high"
+        },
+        {
+          "model": "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
+          "thinking": "high"
+        },
+        {
+          "model": "nvidia/nvidia/nemotron-3-ultra-550b-a55b",
+          "thinking": "high"
+        }
+      ]
+    }
+  }
+}

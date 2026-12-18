@@ -1,0 +1,18 @@
+{
+  "$schema": "https://pi.dev/schemas/models.schema.json",
+  "providers": {
+    "nan": {
+      "name": "NaN",
+      "api": "openai-completions",
+      "baseUrl": "https://api.nan.builders/v1",
+      "apiKey": "$NAN_API_KEY",
+      "compat": { "supportsDeveloperRole": true }
+    },
+    "nvidia": {
+      "name": "NVIDIA",
+      "api": "openai-completions",
+      "baseUrl": "https://integrate.api.nvidia.com/v1",
+      "apiKey": "!cat /home/wcnx/Projects/00-infra/secrets/nvidia-api-key.txt"
+    }
+  }
+}
