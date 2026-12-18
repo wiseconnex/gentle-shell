@@ -472,6 +472,18 @@ test("an allowlist override inside the session cwd is ignored (fail closed)", as
 	assert.deepEqual(loadSensitivePathAllowlist({ GENTLE_AI_SENSITIVE_PATH_ALLOW_FILE: allowFile }, undefined, undefined, join(f.root, "elsewhere")).length, 1, "the loader reads it when the cwd is elsewhere");
 });
 
+test("the default config-home allowlist file is honored even when the config home is inside the session cwd", async (t) => {
+	const f = fixture(t);
+	const envDir = join(f.root, "x", ".env");
+	mkdirSync(envDir, { recursive: true });
+	writeFileSync(join(envDir, "index.md"), "fixture");
+	const home = f.root;
+	writeFileSync(join(home, "sensitive-path-allow.json"), `${JSON.stringify({ paths: [envDir] })}\n`);
+	assert.equal(loadSensitivePathAllowlist({}, home, undefined, home).length, 1, "the loader reads the default file although it sits inside the session cwd");
+	const call = toolCall({ home, cwd: f.root });
+	assert.equal(await call("read", { path: join(envDir, "index.md") }), undefined, "the default config-home file inside the cwd still waives");
+});
+
 test("an override reached through an outside alias that resolves into the cwd is ignored (fail closed)", async (t) => {
 	const f = fixture(t);
 	const envDir = join(f.root, "x", ".env");

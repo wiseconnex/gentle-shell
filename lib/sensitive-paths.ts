@@ -121,7 +121,8 @@ function readSensitivePathAllowlist(file: string, platform: NodeJS.Platform): st
 export function loadSensitivePathAllowlist(env: NodeJS.ProcessEnv = process.env, configHome?: string, platform: NodeJS.Platform = process.platform, sessionCwd?: string): string[] {
 	const override = env[SENSITIVE_PATH_ALLOWLIST_ENV];
 	const overrideFile = typeof override === "string" ? override.trim() : "";
-	const file = overrideFile.length > 0 && isAbsoluteAllowlistSpelling(overrideFile, platform)
+	const usingOverride = overrideFile.length > 0 && isAbsoluteAllowlistSpelling(overrideFile, platform);
+	const file = usingOverride
 		? overrideFile
 		: overrideFile.length > 0 || configHome === undefined ? undefined : join(configHome, SENSITIVE_PATH_ALLOWLIST_FILE);
 	if (file === undefined) return [];
@@ -132,8 +133,10 @@ export function loadSensitivePathAllowlist(env: NodeJS.ProcessEnv = process.env,
 	// resolved with the OS realpath, walking up to the nearest existing
 	// ancestor when a spelling does not exist yet. A cwd that cannot be
 	// resolved is unreadable state: treat the override as inside and ignore it
-	// (fail closed).
-	if (sessionCwd !== undefined) {
+	// (fail closed). The default config-home file is human-controlled (the
+	// permission-config guard protects its directory) and is never filtered here:
+	// a session whose cwd is the home directory would otherwise ignore it always.
+	if (usingOverride && sessionCwd !== undefined) {
 		if (nativeRealpathInside(file, sessionCwd, platform)) return [];
 	}
 	return readSensitivePathAllowlist(file, platform);

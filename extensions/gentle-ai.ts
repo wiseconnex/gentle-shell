@@ -2611,7 +2611,7 @@ function isPatternPathAllowlisted(value: string, env: NodeJS.ProcessEnv, cwd?: s
 	// The override file must not live where the session can write it: a path
 	// inside the session worktree (the tool call's cwd) is model-writable, so
 	// such an override is ignored and the list stays empty (fail closed).
-	const allowlist = loadSensitivePathAllowlist(env, gentleAiConfigHome(), process.platform, cwd);
+	const allowlist = loadSensitivePathAllowlist(env, gentlePiConfigHome(env), process.platform, cwd);
 	if (allowlist.length === 0) return false;
 	const spelling = (path: string): string => sensitivePathAllowlistSpelling(path, process.platform);
 	// The single candidate: the lexical normalized absolute path Pi opens, with
