@@ -16,12 +16,13 @@ Feature: per-agent global skill scoping, two new agents, cross-runtime fallback 
 
 ## Tasks
 
-- T1 fork skills scope (branch feat/skills-scope): S1, S2, S9 — `lib/agents-config.ts`, `lib/agents-runner.ts`, `lib/path-consent-fence.ts` (or new helper), `extensions/child-context.ts`, tests, docs. Commit: pending.
-- T2 fork cross-runtime fallback: S5 — fork new headless external attempt module + `agents-runner.ts` fallBack branch for harness-kind steps; commit pending.
-- T3 extension `~/.pi/agent/extensions/external-subagent/`: S5 (Pi step dispatch from external oneshot) + S7 (HerdrBackend terminal/desktop, callbacks/watcher); commit pending.
-- T4 agent config: S3, S4 — `skills:` lines in `~/.pi/agent/agents/*.md`, create `frontend.md` + `cybersecurity.md`, `~/.pi/agent/subagents.json` (`runtime.frontend`, `model_profiles.frontend`, `model_profiles.cybersecurity`). Commit pending.
-- T5 chains + profiles: S6 — rebuild 20 chains in `~/Documents/gentle-profiles/profile-fallbacks.json`, add `frontend`/`cybersecurity` rows to `profiles.json`; cp commands. Commit pending.
-- T6 smoke + merge + relink: S9 — merge branches into `local/integration`, `gentle-fork-sync`, smoke, restart notice. Commit pending.
+- T1 fork skills scope (branch feat/skills-scope): S1, S2, S9 — `lib/agents-config.ts`, `lib/agents-runner.ts`, `lib/agent-skills-scope.ts`, `extensions/child-context.ts`, tests, docs. Done: 7fe2444d0, merged 43606f22d.
+- T2 fork cross-runtime fallback: S5 — `lib/external-attempt.ts` + `agents-runner.ts` fallBack branch for harness-kind steps. Done: 82bd5a068, merged 38a7d16d3.
+- T3 extension `~/.pi/agent/extensions/external-subagent/`: S5 (Pi step dispatch: selector pi-candidates + pi-oneshot.ts) + S7 (backends.ts HerdrBackend terminal/desktop, callbacks/watcher). Done (user-owned dir; no commit). W2: pi-oneshot --thinking mapping.
+- T4 agent config: S3, S4 — `skills:` lines in 9 Pi agent .md, created `frontend.md` + `cybersecurity.md`, `subagents.json` entries. Done. Frontmatter keys runtime/launcher/sandbox/timeout recognized in fork: 6368d4412 → 7c9d1865f.
+- T5 chains + profiles: S6 — 23 roles rebuilt in `~/Documents/gentle-profiles/{profiles.json,profile-fallbacks.json}` (buckets + openrouter/nvidia tail), shown to user; profiles.json/models.json copies applied; Helium update (review-validator gemini-helium-high, research-scout gemini-helium-medium).
+- T6 smoke + merge + relink: merge 38a7d16d3, guard allowlists merged (sensitive-path c1ff1cff5/76e2b9f18/c3443833b; config-write 9b98cb0ee), gentle-fork-sync ok, smoke agents + skills ok. Desktop canary pending (needs herdr desktop session).
+- T7 guard allowlists: sensitive-path folder allowlist (S10) + config-write per-file allowlist for ~/.pi/gentle-ai/{profiles,models,profile-fallbacks}.json. Done, verified write to profiles.json.
 
 ## Log
 
