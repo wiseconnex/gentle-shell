@@ -1,4 +1,5 @@
 ---
+scope: global
 name: skill-triage
 description: Triage a newly arrived skill (or an on-demand review) — classify it into thematic clusters, decide which role(s) should have it, apply the assignment to the agent .md files / skills-scope.json, and record the decision in the triage log. Use when a new skill appears in ~/.agents/skills, ~/.pi/agent/skills, or a project's .agents/skills, or when the user asks to review or assign a skill.
 ---
@@ -22,7 +23,7 @@ When a new skill appears (in `~/.agents/skills`, `~/.pi/agent/skills`, or a proj
 
 - Pi agents — `~/.pi/agent/agents/*.md`, frontmatter `skills:` csv line.
 - External agents — same `.md` files, the `## Skills available in this fleet`
-  section (bulleted `/home/wcnx/.agents/skills/<name>/SKILL.md` paths).
+  section (bulleted `~/.agents/skills/<name>/SKILL.md` paths).
 - Orchestrator — `~/.pi/agent/skills-scope.json`, key `orchestrator`.
 
 Role → domain map (assignments live inside these domains only):
@@ -51,7 +52,7 @@ Never touch: packaged trio (`gentle-ai-worker`, `gentle-ai-explore`, `gentle-ai-
 ## 4. Apply
 
 - Pi agent: append the skill name to the `skills:` csv line in its `.md` frontmatter.
-- External agent: append `- /home/wcnx/.agents/skills/<name>/SKILL.md` as a bullet
+- External agent: append `- ~/.agents/skills/<name>/SKILL.md` as a bullet
   under `## Skills available in this fleet`.
 - Orchestrator: add the skill name to the `orchestrator` array in
   `~/.pi/agent/skills-scope.json`.

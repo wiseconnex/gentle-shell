@@ -1,4 +1,5 @@
 ---
+scope: global
 name: agent-onboarding
 description: Step-by-step checklist to add (or validate) a specialist agent to this machine's Gentle AI fleet — agent .md frontmatter, subagents.json, profiles/profile-fallbacks mirrors, skills assignment, AGENTS.md routing, and agents-check validation.
 ---
