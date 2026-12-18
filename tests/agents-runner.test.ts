@@ -9,7 +9,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { createSessionScratchExtension } from "../extensions/session-scratch.ts";
 import { AGENT_MODE, parseAgentsConfig, resolveAgentProfile, type AgentDefinition } from "../lib/agents-config.ts";
 import { MISSING_TOOLS_NOTE_PREFIX, TASK_STATUS, TaskStore, THREAD_ITEM, type TaskRecord } from "../lib/agents-protocol.ts";
-import { AgentRunner, childArguments, JsonLines, piCommand, abortReasonText, REQUESTED_TOOLS_ENV, CHILD_SKILLS_CATALOG_ENV, VERDICT_GRACE_MS, VERIFY_BUDGET_MESSAGE, type ChildLike, type RunnerDeps, type RunnerHooks, type TaskRequest } from "../lib/agents-runner.ts";
+import { AgentRunner, childArguments, JsonLines, piCommand, abortReasonText, REQUESTED_TOOLS_ENV, CHILD_SKILLS_CATALOG_ENV, CHILD_SKILLS_ALLOWLIST_ENV, VERDICT_GRACE_MS, VERIFY_BUDGET_MESSAGE, type ChildLike, type RunnerDeps, type RunnerHooks, type TaskRequest } from "../lib/agents-runner.ts";
 import { fakeChild, type FakeChild } from "./agents-fake-child.ts";
 import { INTERACTIVE_HOST_ENV } from "../lib/rpc-host.ts";
 import { PATH_CONSENT_TITLE } from "../lib/path-consent-fence.ts";
@@ -979,6 +979,32 @@ test("AgentRunner marks only the package-owned generic agents' children to drop 
 		assert.ok(!spawned.args.includes("--no-skills"), agent.filePath);
 		assert.deepEqual(spawned.args.slice(-12), ["--mode", "rpc", "--session-dir", "/sessions", "--extension", "/pkg", "--model", "openai-codex/gpt-5.6-terra:high", "--tools", "read,grep,subagent_parent_message", "--append-system-prompt", "You map things."], "arguments stay as before");
 	});
+	for (const task of tasks) h.runner.cancel(task.id);
+});
+
+// Skills scope: an explicit `skills:` overrides the package-trio name rule; a
+// list becomes a JSON allowlist, `none` sets the no-catalog flag plus an empty
+// allowlist (project skills survive), and absent clears both stale markers.
+test("AgentRunner forwards skills scoping per mode and clears stale skills env otherwise", async () => {
+	const h = harness({ maxConcurrency: 8 });
+	const listed: AgentDefinition = { ...explorer, name: "cybersecurity", skills: ["qa-a", "implementing-b"] };
+	const none: AgentDefinition = { ...explorer, name: "scoped-none", skills: "none" };
+	const plain: AgentDefinition = { ...explorer };
+	const packaged = { ...explorer, name: "gentle-ai-worker", filePath: "/home/u/.pi/agent/agents/gentle-ai-worker.md" };
+	const env = { [CHILD_SKILLS_CATALOG_ENV]: "1", [CHILD_SKILLS_ALLOWLIST_ENV]: '["stale"]' };
+	const tasks = [listed, none, plain, packaged].map(agent => h.runner.run(request({ agent, extensionPaths: ["/pkg"], env })));
+	await tick();
+	assert.equal(h.spawnOptions.length, 4);
+	const [listedSpawn, noneSpawn, plainSpawn, packagedSpawn] = h.spawnOptions;
+	assert.equal(listedSpawn.env[CHILD_SKILLS_ALLOWLIST_ENV], '["qa-a","implementing-b"]', "explicit skills overrides the name rule");
+	assert.equal(listedSpawn.env[CHILD_SKILLS_CATALOG_ENV], undefined);
+	assert.equal(noneSpawn.env[CHILD_SKILLS_CATALOG_ENV], "1");
+	assert.equal(noneSpawn.env[CHILD_SKILLS_ALLOWLIST_ENV], "[]");
+	assert.equal(plainSpawn.env[CHILD_SKILLS_CATALOG_ENV], undefined, "absent skills clears a stale no-catalog flag");
+	assert.equal(plainSpawn.env[CHILD_SKILLS_ALLOWLIST_ENV], undefined, "absent skills clears a stale allowlist");
+	assert.equal(packagedSpawn.env[CHILD_SKILLS_CATALOG_ENV], "1", "the packaged trio keeps its no-catalog rule");
+	assert.equal(packagedSpawn.env[CHILD_SKILLS_ALLOWLIST_ENV], undefined);
+	for (const spawn of h.spawnOptions) assert.ok(!spawn.args.includes("--no-skills"), "argv stays unchanged");
 	for (const task of tasks) h.runner.cancel(task.id);
 });
 

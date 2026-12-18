@@ -308,6 +308,8 @@ const RUNNING_TAIL_MAX = 600;
 export const REQUESTED_TOOLS_ENV = "GENTLE_PI_AGENTS_REQUESTED_TOOLS";
 /** Set only for the package-owned generic agents: the child drops Pi's skills catalog. */
 export const CHILD_SKILLS_CATALOG_ENV = "GENTLE_PI_AGENTS_NO_SKILLS_CATALOG";
+/** JSON array of global/package skill names an explicitly scoped agent keeps on top of its project skills. */
+export const CHILD_SKILLS_ALLOWLIST_ENV = "GENTLE_PI_AGENTS_SKILLS_ALLOWLIST";
 const DEFAULT_TOOLS: readonly string[] = [];
 const TERMINATION_GRACE_MS = 250;
 const GROUP_CONFIRM_MS = 25;
@@ -935,8 +937,22 @@ export class AgentRunner {
 		const tools = requestedTools(request);
 		if (tools !== undefined) env[REQUESTED_TOOLS_ENV] = tools;
 		else delete env[REQUESTED_TOOLS_ENV];
-		if (dropsSkillsCatalog(request.agent)) env[CHILD_SKILLS_CATALOG_ENV] = "1";
-		else delete env[CHILD_SKILLS_CATALOG_ENV];
+		// Skill catalog scoping: an explicit `skills:` overrides the package-trio name rule.
+		// A list scopes the catalog to project skills plus the named global/package ones.
+		// `skills: none` and the packaged trio both set the no-catalog flag, but only
+		// `skills: none` also gets an (empty) allowlist, which the child reads first so
+		// its project skills survive; the packaged trio drops everything (today's rule).
+		if (Array.isArray(request.agent.skills)) {
+			env[CHILD_SKILLS_ALLOWLIST_ENV] = JSON.stringify(request.agent.skills);
+			delete env[CHILD_SKILLS_CATALOG_ENV];
+		} else if (request.agent.skills === "none" || dropsSkillsCatalog(request.agent)) {
+			env[CHILD_SKILLS_CATALOG_ENV] = "1";
+			if (request.agent.skills === "none") env[CHILD_SKILLS_ALLOWLIST_ENV] = "[]";
+			else delete env[CHILD_SKILLS_ALLOWLIST_ENV];
+		} else {
+			delete env[CHILD_SKILLS_CATALOG_ENV];
+			delete env[CHILD_SKILLS_ALLOWLIST_ENV];
+		}
 		let instructionsTransportDir: string | undefined;
 		let instructionsTransportPath: string | undefined;
 		if (Buffer.byteLength(request.agent.instructions, "utf8") > MAX_INLINE_INSTRUCTIONS_BYTES) {

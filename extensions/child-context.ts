@@ -1,7 +1,8 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { filterChildSessionContextFiles, type ContextFileOptions } from "../lib/child-context-files.ts";
-import { CHILD_SKILLS_CATALOG_ENV } from "../lib/agents-runner.ts";
+import { CHILD_SKILLS_ALLOWLIST_ENV, CHILD_SKILLS_CATALOG_ENV } from "../lib/agents-runner.ts";
 import { hidePiSkillCatalog } from "../lib/path-consent-fence.ts";
+import { parseSkillsAllowlistEnv, scopePiSkillCatalog } from "../lib/agent-skills-scope.ts";
 
 // gentle-shell#1587: delegated children drop the orchestrator-only gentle-ai
 // managed blocks and the engram-protocol memory block from their context files
@@ -20,10 +21,16 @@ export function createChildContextExtension(env: NodeJS.ProcessEnv = process.env
 			// memory protocol every turn; the file on disk keeps it.
 			const options = (event as { systemPromptOptions?: ContextFileOptions | null } | undefined)?.systemPromptOptions;
 			filterChildSessionContextFiles(options);
-			// Emptying Pi's per-turn skills array in place hides <available_skills>
-			// across launch forms, including package skills from --extension that
-			// --no-skills alone leaves loaded. The source skills remain for later turns.
-			if (env[CHILD_SKILLS_CATALOG_ENV] === "1") hidePiSkillCatalog(event?.systemPromptOptions);
+			// Scoping Pi's per-turn skills array in place (identity preserved) changes
+			// what <available_skills> sends across launch forms, including package
+			// skills from --extension that --no-skills alone leaves loaded. The source
+			// skills remain for later turns. An explicit `skills:` allowlist keeps
+			// project skills plus the named global/package ones; an empty allowlist
+			// (`skills: none`) keeps only the project skills. The packaged trio's
+			// no-catalog flag runs only without an allowlist and drops everything.
+			const allowlist = parseSkillsAllowlistEnv(env[CHILD_SKILLS_ALLOWLIST_ENV]);
+			if (allowlist) scopePiSkillCatalog(event?.systemPromptOptions, allowlist);
+			else if (env[CHILD_SKILLS_CATALOG_ENV] === "1") hidePiSkillCatalog(event?.systemPromptOptions);
 			return undefined;
 		});
 	};

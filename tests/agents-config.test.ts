@@ -423,6 +423,30 @@ test("resolveAgentProfile never resolves through the suggestion mapping", () => 
 });
 
 // gentle-shell#3386: an unknown frontmatter key was silently dropped.
+// Skills scope (S1): `skills:` parses three ways and an empty value is an error.
+test("parseAgentDefinition reads skills: none, csv scalars, and block lists", () => {
+	const none = parseAgentDefinition("---\nname: a\nskills: none\n---\nbody", "/a.md", "global");
+	assert.ok(!("error" in none));
+	assert.equal(none.skills, "none");
+	const csv = parseAgentDefinition("---\nname: a\nskills: qa-a, implementing-b\n---\nbody", "/a.md", "global");
+	assert.ok(!("error" in csv));
+	assert.deepEqual(csv.skills, ["qa-a", "implementing-b"]);
+	const block = parseAgentDefinition("---\nname: a\nskills:\n  - one\n  - two\n---\nbody", "/a.md", "global");
+	assert.ok(!("error" in block));
+	assert.deepEqual(block.skills, ["one", "two"]);
+	const absent = parseAgentDefinition("---\nname: a\n---\nbody", "/a.md", "global");
+	assert.ok(!("error" in absent));
+	assert.equal(absent.skills, undefined, "absent skills keeps today's full catalog");
+});
+
+test("parseAgentDefinition rejects an empty or whitespace-only skills value", () => {
+	for (const text of ["---\nname: a\nskills:\n---\nbody", "---\nname: a\nskills: [ ]\n---\nbody", "---\nname: a\nskills: , ,\n---\nbody"]) {
+		const parsed = parseAgentDefinition(text, "/a.md", "global");
+		assert.ok("error" in parsed, text);
+		assert.match(parsed.error, /skills must be "none" or a non-empty list of skill names/);
+	}
+});
+
 test("S5: an unknown frontmatter key warns with the key and the file, and the agent still loads", () => {
 	const home = join(root, "unknown-key-home");
 	const cwd = join(root, "unknown-key-project");
@@ -441,4 +465,16 @@ test("S5: known frontmatter keys produce no notice", () => {
 	mkdirSync(join(cwd, ".pi/agents"), { recursive: true });
 	writeFileSync(join(cwd, ".pi/agents/ok.md"), "---\nname: ok\ndescription: d\nmodel: a/b\nthinking: high\nmode: read\ntools: [read]\n---\nBody");
 	assert.deepEqual(discoverAgents({ cwd, home }).notices, []);
+});
+
+// Skills scope (S1): `skills` is a known key, so a scoped agent loads with no notice.
+test("a skills frontmatter key produces no unknown-key notice", () => {
+	const home = join(root, "skills-notice-home");
+	const cwd = join(root, "skills-notice-project");
+	mkdirSync(join(cwd, ".pi/agents"), { recursive: true });
+	writeFileSync(join(cwd, ".pi/agents/scoped.md"), "---\nname: scoped\nskills: qa-a\n---\nBody");
+	const { agents, errors, notices } = discoverAgents({ cwd, home });
+	assert.deepEqual(agents.map((agent) => agent.name), ["scoped"]);
+	assert.deepEqual(errors, []);
+	assert.deepEqual(notices, []);
 });
