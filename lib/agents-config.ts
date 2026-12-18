@@ -47,6 +47,9 @@ export interface ModelRef {
 	id: string;
 }
 
+/** A `skills:` frontmatter value: `"none"` keeps only project skills, a list names the global/package skills kept on top of them. */
+export type AgentSkillsScope = string[] | "none";
+
 export interface AgentDefinition {
 	name: string;
 	description: string;
@@ -57,6 +60,8 @@ export interface AgentDefinition {
 	thinking: ThinkingLevel | undefined;
 	mode: AgentMode | undefined;
 	tools: string[];
+	/** Absent keeps today's full catalog (S1); the packaged trio keeps its no-catalog rule unless `skills:` is set. */
+	skills?: AgentSkillsScope | undefined;
 }
 
 export interface AgentDefinitionError {
@@ -190,11 +195,25 @@ function parseTools(value: FrontmatterValue | undefined): string[] {
 	return items.map((item) => item.trim()).filter((item) => item.length > 0);
 }
 
+const SKILLS_NONE = "none";
+
+/**
+ * Per-agent scoping of Pi's global skills (S1): `none`, a comma-separated
+ * scalar, or a block list. Absent keeps today's full catalog; an empty or
+ * whitespace-only value is an error, never a silent full catalog.
+ */
+function parseSkills(value: FrontmatterValue | undefined): { scope?: AgentSkillsScope; error?: string } {
+	if (value === undefined) return {};
+	if (typeof value === "string" && value.trim().toLowerCase() === SKILLS_NONE) return { scope: SKILLS_NONE };
+	const items = (typeof value === "string" ? value.split(",") : value).map((item) => item.trim()).filter((item) => item.length > 0);
+	return items.length > 0 ? { scope: items } : { error: `skills must be "none" or a non-empty list of skill names` };
+}
+
 function scalar(value: FrontmatterValue | undefined): string | undefined {
 	return typeof value === "string" ? value : undefined;
 }
 
-const KNOWN_AGENT_FRONTMATTER_KEYS: readonly string[] = ["name", "description", "model", "thinking", "effort", "thinking_level", "subagent_mode", "mode", "tools"];
+const KNOWN_AGENT_FRONTMATTER_KEYS: readonly string[] = ["name", "description", "model", "thinking", "effort", "thinking_level", "subagent_mode", "mode", "tools", "skills"];
 
 // gentle-shell#3386: a key nothing reads (for example `extensions:`) used to be dropped silently.
 export function unknownFrontmatterKeys(text: string): string[] {
@@ -207,6 +226,8 @@ export function parseAgentDefinition(text: string, filePath: string, scope: Agen
 	if (thinking !== undefined && !THINKING_LEVELS.includes(thinking)) return { filePath, error: thinking };
 	const mode = parseMode(scalar(data.subagent_mode) ?? scalar(data.mode));
 	if (mode !== undefined && !AGENT_MODES.includes(mode)) return { filePath, error: mode };
+	const skills = parseSkills(data.skills);
+	if (skills.error !== undefined) return { filePath, error: skills.error };
 	if (body.length === 0) return { filePath, error: "no instructions after the frontmatter" };
 	const name = scalar(data.name)?.trim() || basename(filePath).replace(/\.md$/i, "");
 	return {
@@ -219,6 +240,7 @@ export function parseAgentDefinition(text: string, filePath: string, scope: Agen
 		thinking: thinking as ThinkingLevel | undefined,
 		mode: mode as AgentMode | undefined,
 		tools: parseTools(data.tools),
+		skills: skills.scope,
 	};
 }
 
