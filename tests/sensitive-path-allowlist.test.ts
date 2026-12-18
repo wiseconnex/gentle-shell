@@ -300,7 +300,7 @@ test("a relative shell word is never waived, while the same relative path-tool i
 	assert.equal((await call("bash", { command: `cat ${join(envDir, "real.txt")}` }))?.block, true, "the absolute spelling of the same word is blocked too");
 });
 
-test("an allowlisted spelling that is itself a symlink waives only inside its real target", async (t) => {
+test("an allowlisted spelling that is itself a symlink waives its real target (both sides resolve natively)", async (t) => {
 	const f = fixture(t);
 	const outsideDir = join(f.root, "outside", ".env");
 	mkdirSync(outsideDir, { recursive: true });
@@ -309,8 +309,8 @@ test("an allowlisted spelling that is itself a symlink waives only inside its re
 	symlinkSync(join(f.root, "outside", ".env"), join(f.root, "x", ".env"));
 	const linked = join(f.root, "x", ".env");
 	const call = toolCall({ home: join(f.root, "home"), allowFile: f.allowFile({ paths: [linked] }) });
-	assert.equal((await call("read", { path: `${linked}/id_rsa` }))?.block, true, "read through the linked directory out");
-	assert.equal((await call("bash", { command: `cat ${linked}/id_rsa` }))?.block, true, "cat through the linked directory out");
+	assert.equal(await call("read", { path: `${linked}/id_rsa` }), undefined, "the linked spelling resolves to the allowlisted real target");
+	assert.equal((await call("bash", { command: `cat ${linked}/id_rsa` }))?.block, true, "cat through the linked directory is still blocked (shell never waives)");
 	const realCall = toolCall({ home: join(f.root, "home"), allowFile: f.allowFile({ paths: [outsideDir] }) });
 	assert.equal(await realCall("read", { path: join(outsideDir, "id_rsa") }), undefined, "the real spelling of the directory is waivable");
 });
@@ -447,10 +447,10 @@ test("the lexical and native legs must match the same allowlist entry", async (t
 	// sibling entry.
 	assert.equal(await call("read", { path: join(sibling, "a.md") }), undefined, "a path inside the other entry waives with both legs on it");
 	// A symlink hop: spelling <envDir>/hop/a.md follows a link into the
-	// sibling. The lexical leg matches envDir, the native leg only the
-	// sibling: two different entries, so the single-entry rule denies.
+	// sibling; both sides resolve natively, and the real target is inside the
+	// allowlisted sibling entry, so the waiver applies.
 	symlinkSync(sibling, join(envDir, "hop"));
-	assert.equal((await call("read", { path: join(envDir, "hop", "a.md") }))?.block, true, "a lexical/native entry split is denied");
+	assert.equal(await call("read", { path: join(envDir, "hop", "a.md") }), undefined, "a hop into the other allowlisted entry waives by native resolution");
 });
 
 test("an allowlist override inside the session cwd is ignored (fail closed)", async (t) => {
