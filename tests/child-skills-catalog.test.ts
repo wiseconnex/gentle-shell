@@ -41,7 +41,13 @@ test("an unmarked child (any other agent) keeps its skills catalog", async () =>
 });
 
 test("a primary session keeps its skills catalog even with a stray marker", async () => {
-	for (const env of [{ [CHILD_SKILLS_CATALOG_ENV]: "1" }, { GENTLE_PI_AGENTS_CHILD: "0", [CHILD_SKILLS_CATALOG_ENV]: "1" }]) {
+	// Without a scope file override the hook would read the real agent dir's
+	// skills-scope.json; point it at a path that does not exist so the primary
+	// catalog is untouched regardless of the machine's own configuration.
+	for (const env of [
+		{ [CHILD_SKILLS_CATALOG_ENV]: "1", GENTLE_AGENT_SKILLS_SCOPE_FILE: join(scopeRoot, "absent.json") },
+		{ GENTLE_PI_AGENTS_CHILD: "0", [CHILD_SKILLS_CATALOG_ENV]: "1", GENTLE_AGENT_SKILLS_SCOPE_FILE: join(scopeRoot, "absent.json") },
+	]) {
 		const e = event();
 		await beforeAgentStart(env)(e, {});
 		assert.deepEqual(e.systemPromptOptions.skills.map(skill => skill.name), ["gentle-ai", "user-skill"]);
@@ -101,4 +107,82 @@ test("a malformed allowlist value leaves the skills list untouched without a cat
 	const e = scopedEvent();
 	await handler(e, {});
 	assert.deepEqual(e.systemPromptOptions.skills.map((skill: SkillEntry) => skill.name), ["pkg-skill", "user-skill", "project-skill"]);
+});
+
+// Orchestrator (primary session) scoping: the same rule as children, read per
+// call from skills-scope.json, so edits apply without a restart.
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { join } from "node:path";
+import { after } from "node:test";
+import { skillsScopeFilePath } from "../lib/agent-skills-scope.ts";
+
+const scopeRoot = mkdtempSync(join(tmpdir(), "gentle-orchestrator-skills-scope-"));
+after(() => rmSync(scopeRoot, { recursive: true, force: true }));
+
+function writeScope(scope: unknown): void {
+	writeFileSync(join(scopeRoot, "skills-scope.json"), scope === undefined ? "{}" : JSON.stringify(scope));
+}
+
+async function namesWith(env: NodeJS.ProcessEnv): Promise<string[]> {
+	const e = scopedEvent();
+	await beforeAgentStart(env)(e, {});
+	return e.systemPromptOptions.skills.map((skill: SkillEntry) => skill.name);
+}
+
+test("the primary session filters globals by the orchestrator allowlist and keeps project skills in place", async () => {
+	writeScope({ orchestrator: ["user-skill"] });
+	const env = { GENTLE_PI_AGENTS_CHILD: "0", GENTLE_AGENT_SKILLS_SCOPE_FILE: join(scopeRoot, "skills-scope.json") };
+	const e = scopedEvent();
+	const skills = e.systemPromptOptions.skills;
+	assert.equal(await beforeAgentStart(env)(e, {}), undefined);
+	assert.equal(e.systemPromptOptions.skills, skills, "the same list is filtered in place");
+	assert.deepEqual(e.systemPromptOptions.skills.map((skill: SkillEntry) => skill.name), ["user-skill", "project-skill"], "the unnamed package skill is dropped, the project skill survives");
+});
+
+test("the primary session without the child marker also filters, and GENTLE_PI_AGENTS_CHILD=1 wins", async () => {
+	writeScope({ orchestrator: ["user-skill"] });
+	const file = { GENTLE_AGENT_SKILLS_SCOPE_FILE: join(scopeRoot, "skills-scope.json") };
+	assert.deepEqual(await namesWith(file), ["user-skill", "project-skill"], "no child marker means a primary session");
+	assert.deepEqual(await namesWith({ ...file, GENTLE_PI_AGENTS_CHILD: "1" }), ["pkg-skill", "user-skill", "project-skill"], "a child keeps its catalog");
+});
+
+test("an orchestrator allowlist of none keeps only project skills", async () => {
+	writeScope({ orchestrator: "none" });
+	assert.deepEqual(await namesWith({ GENTLE_AGENT_SKILLS_SCOPE_FILE: join(scopeRoot, "skills-scope.json") }), ["project-skill"]);
+});
+
+test("a missing, malformed, or keyless scope file leaves the primary catalog untouched", async () => {
+	const file = { GENTLE_AGENT_SKILLS_SCOPE_FILE: join(scopeRoot, "skills-scope.json") };
+	rmSync(join(scopeRoot, "skills-scope.json"), { force: true });
+	assert.deepEqual(await namesWith(file), ["pkg-skill", "user-skill", "project-skill"], "missing file");
+	writeFileSync(join(scopeRoot, "skills-scope.json"), "{ not json");
+	assert.deepEqual(await namesWith(file), ["pkg-skill", "user-skill", "project-skill"], "malformed JSON");
+	writeScope({ orchestrator: 42 });
+	assert.deepEqual(await namesWith(file), ["pkg-skill", "user-skill", "project-skill"], "orchestrator value is neither an array nor none");
+	writeScope({});
+	assert.deepEqual(await namesWith(file), ["pkg-skill", "user-skill", "project-skill"], "no orchestrator key");
+});
+
+test("the scope file is re-read on every before_agent_start call", async () => {
+	const file = { GENTLE_AGENT_SKILLS_SCOPE_FILE: join(scopeRoot, "skills-scope.json") };
+	writeScope({ orchestrator: "none" });
+	assert.deepEqual(await namesWith(file), ["project-skill"]);
+	writeScope({ orchestrator: ["pkg-skill", "user-skill"] });
+	assert.deepEqual(await namesWith(file), ["pkg-skill", "user-skill", "project-skill"], "the edit applies without a restart");
+	assert.deepEqual(await namesWith(file), ["pkg-skill", "user-skill", "project-skill"]);
+});
+
+test("the scope file never throws into the hook, whatever its contents", async () => {
+	const file = { GENTLE_AGENT_SKILLS_SCOPE_FILE: join(scopeRoot, "skills-scope.json") };
+	writeScope({ orchestrator: { nested: true } });
+	const e = { systemPromptOptions: null };
+	await assert.doesNotReject(async () => beforeAgentStart(file)(e, {}));
+});
+
+test("the scope file path resolves from the agent directory when no explicit absolute path is set", () => {
+	assert.equal(skillsScopeFilePath({ GENTLE_AGENT_SKILLS_SCOPE_FILE: "/tmp/scope.json" }), "/tmp/scope.json", "absolute override wins");
+	assert.equal(skillsScopeFilePath({ GENTLE_AGENT_SKILLS_SCOPE_FILE: "relative.json", PI_CODING_AGENT_DIR: "/pi/agent" }), join("/pi/agent", "skills-scope.json"), "a relative override is ignored");
+	assert.equal(skillsScopeFilePath({ PI_CODING_AGENT_DIR: "/pi/agent" }), join("/pi/agent", "skills-scope.json"));
+	assert.equal(skillsScopeFilePath({}), join(homedir(), ".pi", "agent", "skills-scope.json"), "default agent dir");
 });
