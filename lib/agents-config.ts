@@ -213,7 +213,9 @@ function scalar(value: FrontmatterValue | undefined): string | undefined {
 	return typeof value === "string" ? value : undefined;
 }
 
-const KNOWN_AGENT_FRONTMATTER_KEYS: readonly string[] = ["name", "description", "model", "thinking", "effort", "thinking_level", "subagent_mode", "mode", "tools", "skills"];
+// External-runtime agent definitions carry `runtime`, `launcher`, `sandbox` and
+// `timeout`; the user external-subagent extension reads them.
+const KNOWN_AGENT_FRONTMATTER_KEYS: readonly string[] = ["name", "description", "model", "thinking", "effort", "thinking_level", "subagent_mode", "mode", "tools", "skills", "runtime", "launcher", "sandbox", "timeout"];
 
 // gentle-shell#3386: a key nothing reads (for example `extensions:`) used to be dropped silently.
 export function unknownFrontmatterKeys(text: string): string[] {

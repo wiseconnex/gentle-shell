@@ -478,3 +478,16 @@ test("a skills frontmatter key produces no unknown-key notice", () => {
 	assert.deepEqual(errors, []);
 	assert.deepEqual(notices, []);
 });
+
+// External-runtime agents (user external-subagent extension) carry runtime,
+// launcher, sandbox and timeout; they are known keys, so no notice.
+test("external-runtime frontmatter keys produce no unknown-key notice", () => {
+	const home = join(root, "external-keys-home");
+	const cwd = join(root, "external-keys-project");
+	mkdirSync(join(cwd, ".pi/agents"), { recursive: true });
+	writeFileSync(join(cwd, ".pi/agents/external.md"), "---\nname: external\ndescription: Runs on an external runtime\nruntime: agy\nlauncher: agy --print\nsandbox: off\ntimeout: 1800\n---\nBody");
+	const { agents, errors, notices } = discoverAgents({ cwd, home });
+	assert.deepEqual(agents.map((agent) => agent.name), ["external"]);
+	assert.deepEqual(errors, []);
+	assert.deepEqual(notices, []);
+});
