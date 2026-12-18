@@ -1,4 +1,4 @@
-import { isEnvFilePath, matchesSensitivePathPattern, SSH_DIRECTORY_PATTERN } from "../lib/sensitive-paths.ts";
+import { isEnvFilePath, isSensitivePathAllowlisted, loadSensitivePathAllowlist, matchesSensitivePathPattern, sensitivePathAllowlistSpelling, SSH_DIRECTORY_PATTERN } from "../lib/sensitive-paths.ts";
 import { emptyFallbacksFile, fallbacksFilePath, followProfileRename, readFallbacksFile, setChain, writeFallbacksFile, type FallbackStep } from "../lib/model-fallback-store.ts";
 import { getSupportedThinkingLevels } from "@earendil-works/pi-ai";
 import { PROFILE_TIER_EVENT, supportsOpenAIFast } from "../lib/openai-fast-tier.ts";
@@ -2543,6 +2543,142 @@ function isSensitivePath(value: string, env: NodeJS.ProcessEnv = process.env, cw
 	return matchesSensitivePathPattern(normalized) || isDesktopActionPath(value, env, cwd);
 }
 
+/**
+ * The candidate's absolute spelling with its original case, kept exactly as
+ * spelled (`.` and `..` stay in place). The waiver resolves this spelling on
+ * the filesystem the way the read itself would, so a symlink before a `..`
+ * resolves natively instead of being collapsed lexically first. The lowercase
+ * compare form cannot resolve a differently cased existing path on a
+ * case-sensitive filesystem, and the waiver's containment compare is
+ * platform-native (case-preserving on POSIX, lib/sensitive-paths.ts). Mirrors
+ * normalizeAbsolutePolicyPath's expansion (`~`/`$HOME`, backslashes, Windows
+ * drive spellings, relative against the tool call's cwd) without the case fold
+ * and without lexical normalization.
+ */
+function casePreservingAbsolutePolicyPath(value: string, cwd?: string): string | undefined {
+	// On POSIX a backslash is an ordinary filename character, so the candidate
+	// spelling is never rewritten; only win32 converts separators.
+	const windows = process.platform === "win32";
+	const expand = (spelling: string): string => {
+		const trimmed = spelling.trim().replace(/^(?:~|\$HOME|\$\{HOME\})(?=[/\\]|$)/, homedir().replace(/\\/g, "/"));
+		return windows ? trimmed.replace(/\\/g, "/") : trimmed;
+	};
+	const expanded = expand(value);
+	if (expanded.length === 0) return undefined;
+	const absoluteValue = windows ? windowsDrivePath(expanded) : expanded;
+	if (/^(?:\/|[a-zA-Z]:\/)/.test(absoluteValue)) return absoluteValue;
+	const base = cwd === undefined ? undefined : expand(cwd);
+	const absoluteBase = base === undefined || base.length === 0 ? undefined : windows ? windowsDrivePath(base) : base;
+	if (absoluteBase === undefined || !/^(?:\/|[a-zA-Z]:\/)/.test(absoluteBase)) return undefined;
+	// Plain concatenation, no join and no lexical normalization: a `..` after a
+	// symlink must survive to the filesystem, where the read resolves it
+	// natively (`<cwd>/hop/../note.txt` with hop -> outside resolves to
+	// outside, not to something inside the allowlist).
+	return `${absoluteBase}/${absoluteValue}`;
+}
+
+/**
+ * `cat /x/.env/y` or `cat ~/.ssh/y`.
+ */
+/**
+ * True when the user's sensitive-path allowlist (lib/sensitive-paths.ts) names
+ * this path, for the path tools only: shell words are never waived, because a
+ * command line can resolve spellings the guard cannot verify. It waives only
+ * the SENSITIVE_PATH_PATTERNS block, never the desktop-folder guard, the
+ * permission-config rules, the path-consent fence or an auto-permission rule.
+ * The list is re-read on every call: no memoized grant may outlive a file that
+ * has become unreadable or malformed.
+ *
+ * The containment compare is platform-native: case-preserving on POSIX,
+ * case-folded on Windows, so case-distinct directories never conflate. The
+ * deny list keeps its own case-insensitive matching.
+ *
+ * The waiver needs BOTH spellings inside an entry, and both must describe the
+ * path the tool actually opens: Pi lexically normalizes the candidate and then
+ * opens it, where the OS resolves symlinks. (a) is that lexical normalized
+ * absolute path (cwd + raw, `..` collapsed by posix.normalize); (b) is
+ * `fs.realpathSync.native` of the very same normalized path — the OS target of
+ * what Pi opens. Pi can only open one of the spellings, so an entry covers a
+ * read only when both agree it is inside. When the candidate does not exist
+ * yet (a new write destination), (b) uses the nearest existing ancestor's
+ * native realpath with the lexically-normalized absent tail applied. Anything
+ * that exists but cannot be resolved — a dangling symlink above all — is
+ * never waived, and neither is a candidate whose walk meets any error other
+ * than a clean absence (ENOENT/ENOTDIR): unreadable or looping ancestors fail
+ * closed.
+ */
+function isPatternPathAllowlisted(value: string, env: NodeJS.ProcessEnv, cwd?: string): boolean {
+	// The override file must not live where the session can write it: a path
+	// inside the session worktree (the tool call's cwd) is model-writable, so
+	// such an override is ignored and the list stays empty (fail closed).
+	const allowlist = loadSensitivePathAllowlist(env, gentleAiConfigHome(), process.platform, cwd);
+	if (allowlist.length === 0) return false;
+	const spelling = (path: string): string => sensitivePathAllowlistSpelling(path, process.platform);
+	// The single candidate: the lexical normalized absolute path Pi opens, with
+	// trailing slashes stripped the way Pi drops them — a dangling final symlink
+	// would otherwise be mistaken for an absent tail.
+	const original = casePreservingAbsolutePolicyPath(value, cwd);
+	if (original === undefined) return false;
+	const absolute = posix.normalize(original).replace(/\/+$/, "");
+	// (a) The lexical normalized path is what Pi computes before opening; the
+	// match must be the SAME entry the native leg matches (not two different
+	// entries covering the two spellings between them).
+	const matchingEntry = (candidate: string): string | undefined =>
+		allowlist.find((entry) => candidate === entry || candidate.startsWith(`${entry}/`));
+	const lexicalEntry = matchingEntry(spelling(absolute));
+	if (lexicalEntry === undefined) return false;
+	// (b) The native target of that same normalized path:
+	const tail: string[] = [];
+	let current = absolute;
+	for (;;) {
+		let real: string;
+		try {
+			real = realpathSync.native(current);
+		} catch (error) {
+			const code = (error as NodeJS.ErrnoException).code;
+			// Only a clean absence may be walked past; anything else fails closed.
+			if (code !== "ENOENT" && code !== "ENOTDIR") return false;
+			// Anything that still exists — a dangling symlink above all — resolves
+			// to nothing knowable, so the deny stands. A lstat error other than a
+			// clean absence is unreadable state: fail closed the same way.
+			try {
+				lstatSync(current);
+				return false;
+			} catch (lstatError) {
+				const lstatCode = (lstatError as NodeJS.ErrnoException).code;
+				if (lstatCode !== "ENOENT" && lstatCode !== "ENOTDIR") return false;
+			}
+			const parent = posix.dirname(current);
+			// No existing ancestor resolves: nothing to read, nothing to waive.
+			if (parent === current) return false;
+			tail.unshift(posix.basename(current));
+			current = parent;
+			continue;
+		}
+		if (tail.length > 0) {
+			try {
+				if (!statSync(real).isDirectory()) return false;
+			} catch {
+				return false;
+			}
+		}
+		// The tail holds only absent entries and lexical segments, so applying it
+		// to the real ancestor lexically is what the read itself would resolve;
+		// an existing path is judged by its real target alone. The native leg
+		// must match the same entry the lexical leg matched, so two entries
+		// cannot jointly cover a path either spelling alone would deny.
+		const candidate = tail.length === 0 ? real : posix.normalize(posix.join(real, tail.join("/")));
+		return matchingEntry(spelling(candidate)) === lexicalEntry;
+	}
+}
+
+/** The path-tool guard with the allowlist: only the pattern block is waivable, the desktop-folder guard never is. */
+function isSensitivePathGuarded(value: string, env: NodeJS.ProcessEnv, cwd?: string): boolean {
+	const normalized = normalizePolicyPath(value);
+	if (matchesSensitivePathPattern(normalized) && !isPatternPathAllowlisted(value, env, cwd)) return true;
+	return isDesktopActionPath(value, env, cwd);
+}
+
 // A shell word can carry a path after `=`: `--target-directory=$HOME/...` or
 // `VAR=~/...` (quotes are already stripped by shellCommandWords). Only the
 // desktop guard reads these values; the pattern list keeps its word-level reach.
@@ -2698,24 +2834,38 @@ function commandLineNames(command: string): string[] {
 		.map(commandName);
 }
 
-function shellCommandWords(command: string): string[] {
-	return shellCommandSegments(command).flat();
+/** One segment's words, quote-stripped as before, plus the same words as spelled. */
+interface ShellCommandSegment {
+	words: string[];
+	/** The same words with quotes and escapes kept: quoting decides whether a leading `~` expands. */
+	raws: string[];
 }
 
-function shellCommandSegments(command: string): string[][] {
-	const segments: string[][] = [];
+function shellCommandWords(command: string): string[] {
+	return shellCommandSegments(command).flatMap((segment) => segment.words);
+}
+
+function shellCommandSegments(command: string): ShellCommandSegment[] {
+	const segments: ShellCommandSegment[] = [];
 	let words: string[] = [];
+	let raws: string[] = [];
 	let word = "";
+	let raw = "";
 	let started = false;
 	const flush = (): void => {
-		if (started) words.push(word);
+		if (started) {
+			words.push(word);
+			raws.push(raw);
+		}
 		word = "";
+		raw = "";
 		started = false;
 	};
 	const endSegment = (): void => {
 		flush();
-		if (words.length > 0) segments.push(words);
+		if (words.length > 0) segments.push({ words, raws });
 		words = [];
+		raws = [];
 	};
 	for (let index = 0; index < command.length; index += 1) {
 		const character = command[index] as string;
@@ -2724,8 +2874,10 @@ function shellCommandSegments(command: string): string[][] {
 			const closing = command.indexOf("'", index + 1);
 			// An unterminated quote keeps the rest of the line as one word: the
 			// shell would reject the command, and the literal text stays denied.
-			word += command.slice(index + 1, closing < 0 ? command.length : closing);
-			index = closing < 0 ? command.length : closing;
+			const end = closing < 0 ? command.length : closing;
+			word += command.slice(index + 1, end);
+			raw += command.slice(index, closing < 0 ? command.length : closing + 1);
+			index = end;
 			continue;
 		}
 		if (character === '\"') {
@@ -2733,13 +2885,16 @@ function shellCommandSegments(command: string): string[][] {
 			let closing = command.indexOf('\"', index + 1);
 			// A backslash-escaped quote inside a double-quoted word stays literal.
 			while (closing > 0 && command[closing - 1] === "\\") closing = command.indexOf('\"', closing + 1);
-			word += command.slice(index + 1, closing < 0 ? command.length : closing);
-			index = closing < 0 ? command.length : closing;
+			const end = closing < 0 ? command.length : closing;
+			word += command.slice(index + 1, end);
+			raw += command.slice(index, closing < 0 ? command.length : closing + 1);
+			index = end;
 			continue;
 		}
 		if (character === "\\" && index + 1 < command.length) {
 			index += 1;
 			word += command[index] as string;
+			raw += command.slice(index - 1, index + 1);
 			started = true;
 			continue;
 		}
@@ -2752,6 +2907,7 @@ function shellCommandSegments(command: string): string[][] {
 			continue;
 		}
 		word += character;
+		raw += character;
 		started = true;
 	}
 	endSegment();
@@ -2764,7 +2920,8 @@ function findSensitiveCommandPath(command: string, env: NodeJS.ProcessEnv = proc
 	const exposed = names.some((name) => EXPOSING_COMMANDS.has(name));
 	const sourced = names.some((name) => name === "." || name === "source");
 	const namesSshWriter = names.some((name) => SSH_WRITER_COMMANDS.has(name));
-	for (const words of segments) {
+	for (const segment of segments) {
+		const words = segment.words;
 		const isSshSegment = commandName(words[0] as string) === "ssh";
 		for (const [index, word] of words.entries()) {
 			if (isDesktopCommandWord(word, env, cwd)) return word;
@@ -2774,6 +2931,11 @@ function findSensitiveCommandPath(command: string, env: NodeJS.ProcessEnv = proc
 			const path = word.replaceAll("`", "");
 			const normalized = normalizePolicyPath(path);
 			if (!matchesSensitivePathPattern(normalized)) continue;
+			// The allowlist never waives a shell word: a command line can resolve
+			// spellings the guard cannot verify (a `cd` on the line, variables,
+			// interpreters), so a sensitive path in a command stays blocked even
+			// inside an allowlisted directory. The desktop-folder word check above
+			// already returned, so it stays in force either way.
 			const inCommandPosition = index === 0;
 			const isScript = SHELL_SCRIPT_SYNTAX.test(word.replace(LEADING_VARIABLE_REFERENCE, ""));
 			const sourcesNonEnvFile = sourced && !isEnvFilePath(normalized);
@@ -2801,7 +2963,7 @@ function evaluateSensitivePathTool(
 	cwd?: string,
 ): ToolCallEventResult | undefined {
 	const sensitivePath = PATH_GUARDED_TOOL_NAMES.has(toolName)
-		? collectPathInputs(input).find((path) => isSensitivePath(path, env, cwd))
+		? collectPathInputs(input).find((path) => isSensitivePathGuarded(path, env, cwd))
 		: undefined;
 	if (sensitivePath !== undefined) return sensitivePathBlock(sensitivePath);
 	if (!SHELL_COMMAND_TOOLS.has(toolName)) return undefined;
