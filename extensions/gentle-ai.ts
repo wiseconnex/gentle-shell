@@ -2614,22 +2614,16 @@ function isPatternPathAllowlisted(value: string, env: NodeJS.ProcessEnv, cwd?: s
 	const allowlist = loadSensitivePathAllowlist(env, gentlePiConfigHome(env), process.platform, cwd);
 	if (allowlist.length === 0) return false;
 	const spelling = (path: string): string => sensitivePathAllowlistSpelling(path, process.platform);
-	// The single candidate: the lexical normalized absolute path Pi opens, with
-	// trailing slashes stripped the way Pi drops them — a dangling final symlink
-	// would otherwise be mistaken for an absent tail.
+	// The candidate: the lexical normalized absolute path Pi opens, with trailing
+	// slashes stripped the way Pi drops them — then its native target, since the
+	// OS resolves symlinks at open time (a symlink above the directory, such as
+	// ~/Projects -> /mnt/data/..., is the ordinary case).
 	const original = casePreservingAbsolutePolicyPath(value, cwd);
 	if (original === undefined) return false;
 	const absolute = posix.normalize(original).replace(/\/+$/, "");
-	// (a) The lexical normalized path is what Pi computes before opening; the
-	// match must be the SAME entry the native leg matches (not two different
-	// entries covering the two spellings between them).
-	const matchingEntry = (candidate: string): string | undefined =>
-		allowlist.find((entry) => candidate === entry || candidate.startsWith(`${entry}/`));
-	const lexicalEntry = matchingEntry(spelling(absolute));
-	if (lexicalEntry === undefined) return false;
-	// (b) The native target of that same normalized path:
 	const tail: string[] = [];
 	let current = absolute;
+	let nativeCandidate: string | undefined;
 	for (;;) {
 		let real: string;
 		try {
@@ -2661,15 +2655,29 @@ function isPatternPathAllowlisted(value: string, env: NodeJS.ProcessEnv, cwd?: s
 			} catch {
 				return false;
 			}
+			// The tail holds only absent entries and lexical segments, so applying it
+			// to the real ancestor lexically is what the open itself would resolve.
+			nativeCandidate = posix.normalize(posix.join(real, tail.join("/")));
+		} else {
+			nativeCandidate = real;
 		}
-		// The tail holds only absent entries and lexical segments, so applying it
-		// to the real ancestor lexically is what the read itself would resolve;
-		// an existing path is judged by its real target alone. The native leg
-		// must match the same entry the lexical leg matched, so two entries
-		// cannot jointly cover a path either spelling alone would deny.
-		const candidate = tail.length === 0 ? real : posix.normalize(posix.join(real, tail.join("/")));
-		return matchingEntry(spelling(candidate)) === lexicalEntry;
+		break;
 	}
+	if (nativeCandidate === undefined) return false;
+	// Both sides are resolved natively: an allowlisted directory reached through
+	// a symlinked ancestor must match its own real path, not its spelling. An
+	// entry that cannot be resolved is compared as spelled (fail closed: it only
+	// covers a candidate that resolves to that same spelling).
+	const candidateSpelling = spelling(nativeCandidate);
+	return allowlist.some((entry) => {
+		let resolvedEntry = entry;
+		try {
+			resolvedEntry = spelling(realpathSync.native(entry));
+		} catch {
+			// keep the spelled entry
+		}
+		return candidateSpelling === resolvedEntry || candidateSpelling.startsWith(`${resolvedEntry}/`);
+	});
 }
 
 /** The path-tool guard with the allowlist: only the pattern block is waivable, the desktop-folder guard never is. */
