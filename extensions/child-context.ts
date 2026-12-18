@@ -2,17 +2,29 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { filterChildSessionContextFiles, type ContextFileOptions } from "../lib/child-context-files.ts";
 import { CHILD_SKILLS_ALLOWLIST_ENV, CHILD_SKILLS_CATALOG_ENV } from "../lib/agents-runner.ts";
 import { hidePiSkillCatalog } from "../lib/path-consent-fence.ts";
-import { parseSkillsAllowlistEnv, scopePiSkillCatalog } from "../lib/agent-skills-scope.ts";
+import { parseSkillsAllowlistEnv, parseSkillsScopeFile, scopePiSkillCatalog, skillsScopeFilePath } from "../lib/agent-skills-scope.ts";
 
 // gentle-shell#1587: delegated children drop the orchestrator-only gentle-ai
 // managed blocks and the engram-protocol memory block from their context files
 // and keep everything else. Gentle Agents passes this file to every child with
 // --extension because children do not load the gentle-pi package in the
-// isolated Gentle Shell home. Outside a child session it is inert.
+// isolated Gentle Shell home. Outside a child session it only applies the
+// orchestrator's skills-scope.json allowlist, if one is set.
 export function createChildContextExtension(env: NodeJS.ProcessEnv = process.env): (pi: ExtensionAPI) => void {
 	return (pi) => {
 		pi.on("before_agent_start", (event) => {
-			if (env.GENTLE_PI_AGENTS_CHILD !== "1") return undefined;
+			if (env.GENTLE_PI_AGENTS_CHILD !== "1") {
+				// The orchestrator (primary session) can scope its own catalog
+				// through <agent dir>/skills-scope.json (GENTLE_AGENT_SKILLS_SCOPE_FILE
+				// overrides the path). The rule is the same as for children: project
+				// skills always survive; named global/package skills survive; "none"
+				// keeps only project skills. A missing, malformed, or keyless file
+				// means no allowlist. The file is re-read on every call, so edits
+				// apply without a restart, and nothing here ever throws.
+				const scopeAllowlist = parseSkillsScopeFile(skillsScopeFilePath(env));
+				if (scopeAllowlist) scopePiSkillCatalog(event?.systemPromptOptions, scopeAllowlist);
+				return undefined;
+			}
 			// The filtered copies replace contextFiles on the same options object
 			// (pi-claude-bridge rebuilds its prompt from it). This never throws,
 			// keeps the original files on any error or malformed markers, and is
