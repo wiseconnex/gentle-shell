@@ -1,8 +1,9 @@
 import { lstatSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, basename, relative, resolve, sep } from "node:path";
 import type { ExtensionAPI, ExtensionContext, InputEvent, ToolCallEvent, ToolCallEventResult, ToolResultEvent } from "@earendil-works/pi-coding-agent";
 import { gentlePiConfigHome } from "./agent-home.ts";
+import { isConfigWriteAllowed, loadConfigWriteAllowlist } from "./config-write-allowlist.ts";
 import { canonicalizeTarget } from "./path-consent-fence.ts";
 import { AutoPermissionMemory } from "./auto-permission-memory.ts";
 import { projectToolContext } from "./auto-permission-tool-context.ts";
@@ -435,8 +436,18 @@ export class AutoPermissionRuntime {
     if([resolve(this.configHome,"permission-mode.json"),resolve(this.configHome,"runtime-guardrails.json"),
      resolve(projectHome,"runtime-guardrails.json")].some(path=>within(canonical(path),target)))return true;
     if(!within(target,home))return false;
+    // The owner's per-file allowlist can never admit policy, whatever it lists:
+    // these names and anything else guardrail-shaped stay protected, and so do
+    // their containing directories through the policy-path check above.
+    const name=basename(target);
+    if(name==="config-write-allow.json" || (name.endsWith(".json") && name.toLowerCase().includes("guardrails")))return true;
     // A shared inode can alias policy without changing the canonical path.
-    if((lstatSync(target,{throwIfNoEntry:false})?.nlink ?? 0)>1)return true;
+    const stat=lstatSync(target,{throwIfNoEntry:false});
+    if((stat?.nlink ?? 0)>1)return true;
+    // Owner-allowlisted exact config files return to ordinary permission checks:
+    // lexical and native realpath identity must both match an entry, re-read on
+    // every call, and directories and their aliases are never exempted.
+    if(!stat?.isDirectory() && isConfigWriteAllowed(target,loadConfigWriteAllowlist(process.env,this.configHome)))return false;
     // Only updater-owned data returns to ordinary permission checks. Compare the
     // resolved target to literal destinations under home: canonicalizing exemptions
     // would let a dev-binary.json symlink exempt the authority file it points at.
@@ -446,7 +457,7 @@ export class AutoPermissionRuntime {
   }
   if (["bash","bash_background","monitor"].includes(event.toolName) && typeof args.command==="string") {
    // Best-effort shell recognition supplements classification, not OS containment.
-   return args.command.includes(this.configHome) || /(?:permission-mode|runtime-guardrails)\.json/.test(args.command);
+   return args.command.includes(this.configHome) || /(?:permission-mode|runtime-guardrails|config-write-allow)\.json/.test(args.command);
   }
   return false;
  }

@@ -363,6 +363,100 @@ test("Policy files cannot be modified by model file tools; symlink escapes are r
  assert.equal(f.requests.length,1);
 });
 
+test("The owner config-write allowlist admits exactly its listed files and nothing else", async t=>{
+ const f=fixture(t);f.input("Write the companion config file the owner listed.");
+ const home=join(f.cwd,"config");mkdirSync(join(home,"nested"),{recursive:true});
+ const allowFile=join(home,"config-write-allow.json");
+ writeFileSync(allowFile,JSON.stringify({paths:[join(home,"models.json")]}));
+ // The listed exact file reaches ordinary checks in every mode.
+ for(const mode of ["normal","auto","yolo"]) {
+  f.setMode(mode);
+  for(const toolName of ["write","edit"]) {
+   const input={path:join(home,"models.json"),content:"{}"};
+   assert.equal(f.runtime.guard({toolName,input},f.ctx),undefined,`${mode}: listed file is not policy-blocked`);
+   assert.equal((await f.execute(toolName,input)).executions,1);
+  }
+ }
+ // A sibling config file stays blocked, in the same directory, same call set.
+ for(const toolName of ["write","edit"])
+  assert.equal((await f.execute(toolName,{path:join(home,"profiles.json"),content:"{}"})).executions,0,"sibling file stays blocked");
+ // A child of a listed file's name, and a listed name in another directory, never match by prefix.
+ assert.equal((await f.execute("write",{path:join(home,"nested","models.json"),content:"{}"})).executions,0);
+ // Re-read on every call: removing the allowlist file fails closed immediately.
+ rmSync(allowFile);
+ assert.equal((await f.execute("write",{path:join(home,"models.json"),content:"{}"})).executions,0,"a removed allowlist grants nothing");
+ writeFileSync(allowFile,JSON.stringify({paths:[join(home,"models.json")]}));
+ assert.equal((await f.execute("write",{path:join(home,"models.json"),content:"{}"})).executions,1,"a restored allowlist applies without a restart");
+});
+
+test("Allowlist entries naming directories, policy files and the allowlist file itself never grant writes", async t=>{
+ const f=fixture(t);f.input("Write config files including the ones the owner listed.");
+ const home=join(f.cwd,"config");mkdirSync(join(home,"sub"),{recursive:true});
+ writeFileSync(join(home,"config-write-allow.json"),JSON.stringify({paths:[
+  join(home,"sub"),join(home,"permission-mode.json"),join(home,"runtime-guardrails.json"),
+  join(home,"my-guardrails.json"),join(home,"config-write-allow.json")]}));
+ for(const mode of ["normal","auto","yolo"]) {
+  f.setMode(mode);
+  for(const path of [join(home,"sub"),join(home,"sub","x.json"),join(home,"permission-mode.json"),
+   join(home,"runtime-guardrails.json"),join(home,"my-guardrails.json"),join(home,"config-write-allow.json")]) {
+   for(const toolName of ["write","edit"])
+    assert.equal((await f.execute(toolName,{path,content:"{}"})).executions,0,`${mode}: ${path} is never allowlisted`);
+  }
+ }
+ assert.equal(f.requests.length,0,"no classifier request replaces the policy guard");
+});
+
+test("Malformed, missing and relative-override allowlists fail closed", async t=>{
+ const f=fixture(t);f.input("Write a companion config file.");
+ const home=join(f.cwd,"config");mkdirSync(home);
+ const target={path:join(home,"models.json"),content:"{}"};
+ for(const content of ["", "{", "[]", "{}", '{"paths":"x"}']) {
+  writeFileSync(join(home,"config-write-allow.json"),content);
+  assert.equal((await f.execute("write",target)).executions,0,`malformed ${JSON.stringify(content)} fails closed`);
+ }
+ // Missing file: nothing is permitted.
+ assert.equal((await f.execute("write",target)).executions,0);
+ // A relative env override resolves against each reader's cwd and grants nothing.
+ const previous=process.env.GENTLE_AI_CONFIG_WRITE_ALLOW_FILE;
+ process.env.GENTLE_AI_CONFIG_WRITE_ALLOW_FILE="relative-allow.json";
+ writeFileSync(join(home,"config-write-allow.json"),JSON.stringify({paths:[join(home,"models.json")]}));
+ try {assert.equal((await f.execute("write",target)).executions,0);} finally {
+  if(previous===undefined)delete process.env.GENTLE_AI_CONFIG_WRITE_ALLOW_FILE;else process.env.GENTLE_AI_CONFIG_WRITE_ALLOW_FILE=previous;
+ }
+ // An absolute override outside the config home is honored.
+ writeFileSync(join(f.cwd,"override.json"),JSON.stringify({paths:[join(home,"models.json")]}));
+ process.env.GENTLE_AI_CONFIG_WRITE_ALLOW_FILE=join(f.cwd,"override.json");
+ try {assert.equal((await f.execute("write",target)).executions,1);} finally {
+  if(previous===undefined)delete process.env.GENTLE_AI_CONFIG_WRITE_ALLOW_FILE;else process.env.GENTLE_AI_CONFIG_WRITE_ALLOW_FILE=previous;
+ }
+});
+
+test("Hardlinked allowlisted files keep blocking and non-configHome writes are unaffected", async t=>{
+ const f=fixture(t);f.input("Write companion config files.");
+ const home=join(f.cwd,"config");mkdirSync(home);
+ writeFileSync(join(home,"models.json"),"{}");
+ linkSync(join(home,"models.json"),join(home,"alias.json"));
+ writeFileSync(join(home,"config-write-allow.json"),JSON.stringify({paths:[join(home,"models.json")]}));
+ // A listed file that shares an inode with another name keeps the alias block.
+ for(const path of [join(home,"models.json"),join(home,"alias.json")])
+  assert.equal((await f.execute("write",{path,content:"{}"})).executions,0,`${path} keeps its nlink block`);
+ // Outside the config home the guard never applies, listed or not.
+ for(const path of [join(f.cwd,"app.ts"),join(f.cwd,"src","deep.ts")])
+  assert.equal((await f.execute("write",{path,content:"x"})).executions,1,"non-configHome writes keep ordinary behavior");
+ assert.equal(f.requests.length,2,"outside writes classify normally; blocked config writes do not");
+});
+
+test("Bash commands naming the allowlist file or config home stay blocked", async t=>{
+ const f=fixture(t);f.input("Write companion config through the shell.");
+ const home=join(f.cwd,"config");mkdirSync(home);
+ writeFileSync(join(home,"config-write-allow.json"),JSON.stringify({paths:[join(home,"models.json")]}));
+ for(const toolName of ["bash","bash_background","monitor"])
+  for(const command of [`printf '{}' > config-write-allow.json`,`printf '{}' > '${join(home,"config-write-allow.json")}'`,
+   `printf '{}' > '${join(home,"permission-mode.json")}'`,`rm -rf '${home}'`])
+   assert.equal((await f.execute(toolName,{command})).executions,0,`${toolName}: ${command}`);
+ assert.equal(f.requests.length,0,"shell recognition blocks before classification");
+});
+
 test("Branch changes and lifecycle reset discard old live authority", async t=>{
  const f=fixture(t);f.input("Run local tests");await f.execute("bash",{command:"npm test"});
  f.entries.splice(0);await f.execute("bash",{command:"git push"});assert.deepEqual(f.requests[1].trustedMessages,[]);
