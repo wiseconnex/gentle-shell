@@ -66,6 +66,8 @@ export interface Branding {
 	logo: string[];
 	/** The mark SVG source when `logo.mark` resolves inside the branding dir, else "". */
 	mark: string;
+	/** The startup banner's big mark rows (the fork's isotipo) from `logo.markAsciiFile`; empty keeps the built-in rose. */
+	markAscii: string[];
 }
 
 const DEFAULT_BRANDING_FROZEN: Branding = Object.freeze({
@@ -75,6 +77,7 @@ const DEFAULT_BRANDING_FROZEN: Branding = Object.freeze({
 	gradient: null,
 	logo: [...BUILT_IN_LOGO],
 	mark: "",
+	markAscii: [],
 });
 
 /** The exact day-one branding: today's values, byte-identical on every surface. */
@@ -129,6 +132,18 @@ function customLogoRows(dir: string, logo: unknown): string[] | undefined {
 	return rows;
 }
 
+function customMarkAscii(dir: string, logo: unknown): string[] | undefined {
+	if (typeof logo !== "object" || logo === null || Array.isArray(logo)) return undefined;
+	const file = (logo as Record<string, unknown>).markAsciiFile;
+	const content = readFileInside(dir, typeof file === "string" ? file : "");
+	if (content === undefined) return undefined;
+	const rows = content.replace(/\r\n?/g, "\n").split("\n");
+	while (rows.length > 0 && rows[rows.length - 1] === "") rows.pop();
+	if (rows.length === 0 || rows.length > 30) return undefined;
+	if (rows.some((row) => row.length > 60)) return undefined;
+	return rows;
+}
+
 function resolveBrandingDir(env: NodeJS.ProcessEnv): string {
 	// An absolute override wins outright, even when it has no branding.json
 	// (missing file => defaults). A relative value is ignored, not resolved
@@ -173,6 +188,7 @@ export function getBranding(env: NodeJS.ProcessEnv = process.env): Branding {
 		gradient: parseGradient(record.gradient),
 		logo: logo ?? [...BUILT_IN_LOGO],
 		mark: typeof markFile === "string" ? readFileInside(dir, markFile) ?? "" : "",
+		markAscii: customMarkAscii(dir, record.logo) ?? [],
 	});
 }
 

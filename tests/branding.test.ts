@@ -146,6 +146,7 @@ test("the shipped branding directory resolves to the wise flow brand", (t) => {
 	assert.equal(branding.logo.length, BUILT_IN_LOGO.length);
 	assert.notDeepEqual(branding.logo, BUILT_IN_LOGO);
 	assert.ok(branding.mark.includes("<svg"), "the shipped mark is the Wise logo svg");
+	assert.equal(branding.markAscii.length, 17, "the shipped big mark is the 4-petal isotipo in braille");
 	assert.notEqual(branding.name, DEFAULT_BRANDING.name);
 });
 
@@ -242,4 +243,22 @@ test("the brand labels keep today's byte-identical strings at the defaults", () 
 test("paintHex emits a truecolor foreground with a clean reset", () => {
 	assert.equal(paintHex("#ff8800", "✿"), "\x1b[38;2;255;136;0m✿\x1b[39m");
 	assert.equal(paintHex("#000000", "x"), "\x1b[38;2;0;0;0mx\x1b[39m");
+});
+
+
+test("logo.markAsciiFile replaces the big mark when valid and is ignored when invalid", (t) => {
+	const dir = brandingDir(t, {
+		"branding.json": config({ name: "wise flow", glyph: "❖", headerColor: "", logo: { markAsciiFile: "assets/mark.txt" } }),
+		"assets/mark.txt": "MARK\nMARK\n",
+	});
+	assert.deepEqual(getBranding({ GENTLE_SHELL_BRANDING_DIR: dir }).markAscii, ["MARK", "MARK"]);
+	const tooWide = brandingDir(t, {
+		"branding.json": config({ name: "wise flow", logo: { markAsciiFile: "assets/mark.txt" } }),
+		"assets/mark.txt": "X".repeat(61) + "\n",
+	});
+	assert.deepEqual(getBranding({ GENTLE_SHELL_BRANDING_DIR: tooWide }).markAscii, []);
+	const traversal = brandingDir(t, {
+		"branding.json": config({ name: "wise flow", logo: { markAsciiFile: "../secrets.txt" } }),
+	});
+	assert.deepEqual(getBranding({ GENTLE_SHELL_BRANDING_DIR: traversal }).markAscii, []);
 });

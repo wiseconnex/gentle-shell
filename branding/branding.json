@@ -8,6 +8,7 @@
   },
   "logo": {
     "asciiFile": "assets/logo-ascii.txt",
-    "mark": "assets/icon.svg"
+    "mark": "assets/icon.svg",
+    "markAsciiFile": "assets/mark-ascii.txt"
   }
 }

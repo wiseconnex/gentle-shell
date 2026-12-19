@@ -695,11 +695,11 @@ export default function (pi: ExtensionAPI) {
     // clearing stdout here would leave its previous-frame cache out of sync.
     const bannerConfig = await readBannerConfig();
     const palette = BANNER_PALETTES[bannerConfig.color];
-    const roseBase = padLines(normalizeAscii(ROSE_LARGE_RAW));
-    // The fork-local logo: branding's rows when valid, else the built-in ones —
-    // the same row count and width contract either way, so the layout math
-    // below (sideBySideMinWidth, the per-width fallbacks) keeps working.
+    // The fork-local logo and big mark: branding's rows when valid, else the
+    // built-in ones — the same layout math below (sideBySideMinWidth, the
+    // per-width fallbacks) keeps working either way.
     const branding = getBranding();
+    const roseBase = padLines(normalizeAscii(branding.markAscii.length > 0 ? branding.markAscii : ROSE_LARGE_RAW));
     const logoBase = padLines(branding.logo);
     // The fork's brand gradient, when set, colors the rendered logo cells
     // horizontally (column / logo width -> from -> to) instead of the banner

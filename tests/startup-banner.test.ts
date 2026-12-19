@@ -341,7 +341,8 @@ test("startup banner renders the fork-local branding logo and name", async (t) =
 		"   EEEEE           ",
 	];
 	writeFileSync(join(brandingDir, "assets", "logo-ascii.txt"), customLogo.join("\n") + "\n");
-	writeFileSync(join(brandingDir, "branding.json"), JSON.stringify({ name: "Acme Shell", glyph: "◆", headerColor: "", logo: { asciiFile: "assets/logo-ascii.txt", mark: "" } }));
+	writeFileSync(join(brandingDir, "assets", "mark-ascii.txt"), "MARKMARK\nMARKMARK\nMARKMARK\n");
+	writeFileSync(join(brandingDir, "branding.json"), JSON.stringify({ name: "Acme Shell", glyph: "◆", headerColor: "", logo: { asciiFile: "assets/logo-ascii.txt", markAsciiFile: "assets/mark-ascii.txt", mark: "" } }));
 	const previousBrandingDir = process.env.GENTLE_SHELL_BRANDING_DIR;
 	process.env.GENTLE_SHELL_BRANDING_DIR = brandingDir;
 	// Potato keeps the artwork static and complete at the first render, so the
@@ -359,7 +360,7 @@ test("startup banner renders the fork-local branding logo and name", async (t) =
 		rmSync(configHome, { recursive: true, force: true });
 	});
 	t.mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"] });
-	t.mock.method(fs, "readFile", async () => JSON.stringify({ showRose: false, showTextLogo: true, color: "pink" }));
+	t.mock.method(fs, "readFile", async () => JSON.stringify({ showRose: true, showTextLogo: true, color: "pink" }));
 	t.mock.method(fs, "readdir", async () => [] as any);
 	syncBuiltinESMExports();
 	t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
@@ -389,6 +390,7 @@ test("startup banner renders the fork-local branding logo and name", async (t) =
 		assert.match(wide, /AAACCCCEEE/, "the custom logo rows are rendered");
 		assert.doesNotMatch(wide, /▒/, "the built-in logo and its shadow stay out");
 		assert.doesNotMatch(wide, /[\u2800-\u28ff]/, "the rose stays off");
+		assert.match(wide, /MARKMARK/, "the custom big mark replaces the rose");
 		// Below the logo's minimum width (20 + 2) the fallback carries the
 		// branding name and glyph.
 		const narrow = stripAnsi(header!.render(16).join("\n"));
