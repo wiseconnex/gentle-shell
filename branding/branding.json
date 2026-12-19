@@ -6,6 +6,10 @@
     "from": "#e2c187",
     "to": "#8f6f3f"
   },
+  "logoGradient": {
+    "from": "#b89c6b",
+    "to": "#6d5529"
+  },
   "logo": {
     "asciiFile": "assets/logo-ascii.txt",
     "mark": "assets/icon.svg",

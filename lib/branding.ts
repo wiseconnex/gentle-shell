@@ -15,7 +15,9 @@
 // raw truecolor foreground and never adds or replaces a theme role. When it is
 // empty, every surface behaves exactly as before. An optional brand color
 // `gradient` (two hex endpoints) paints those same brand surfaces from left to
-// right and wins over `headerColor` for the brand paint.
+// right and wins over `headerColor` for the brand paint. An optional
+// `logoGradient` re-paints only the startup banner's logo cells with its own
+// pair, falling back to `gradient` when absent.
 
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { isAbsolute, join, relative } from "node:path";
@@ -62,6 +64,8 @@ export interface Branding {
 	headerColor: string;
 	/** Set, the brand paint interpolates from `from` to `to` across the whole brand text and wins over `headerColor`; null keeps today's paint. */
 	gradient: BrandingGradient | null;
+	/** Set, the startup banner's logo cells interpolate from `from` to `to` with this pair instead of `gradient`; null falls back to `gradient`. */
+	logoGradient: BrandingGradient | null;
 	/** The startup banner's logo rows: the custom file when valid, else the built-in logo. */
 	logo: string[];
 	/** The mark SVG source when `logo.mark` resolves inside the branding dir, else "". */
@@ -75,6 +79,7 @@ const DEFAULT_BRANDING_FROZEN: Branding = Object.freeze({
 	glyph: DEFAULT_BRANDING_GLYPH,
 	headerColor: "",
 	gradient: null,
+	logoGradient: null,
 	logo: [...BUILT_IN_LOGO],
 	mark: "",
 	markAscii: [],
@@ -186,6 +191,7 @@ export function getBranding(env: NodeJS.ProcessEnv = process.env): Branding {
 		glyph: isNonEmptyText(record.glyph) ? record.glyph : DEFAULT_BRANDING_GLYPH,
 		headerColor: typeof record.headerColor === "string" && HEX_COLOR.test(record.headerColor) ? record.headerColor : "",
 		gradient: parseGradient(record.gradient),
+		logoGradient: parseGradient(record.logoGradient),
 		logo: logo ?? [...BUILT_IN_LOGO],
 		mark: typeof markFile === "string" ? readFileInside(dir, markFile) ?? "" : "",
 		markAscii: customMarkAscii(dir, record.logo) ?? [],

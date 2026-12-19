@@ -701,10 +701,11 @@ export default function (pi: ExtensionAPI) {
     const branding = getBranding();
     const roseBase = padLines(normalizeAscii(branding.markAscii.length > 0 ? branding.markAscii : ROSE_LARGE_RAW));
     const logoBase = padLines(branding.logo);
-    // The fork's brand gradient, when set, colors the rendered logo cells
+    // The fork's logo gradient, when set, colors the rendered logo cells
     // horizontally (column / logo width -> from -> to) instead of the banner
-    // palette; every other cell keeps the palette.
-    const logoGradient = branding.gradient;
+    // palette; `logoGradient` overrides the brand `gradient` for the logo only,
+    // and every other cell (the mark's rose cells included) keeps the palette.
+    const logoGradient = branding.logoGradient ?? branding.gradient;
     void warmupLetterStrokes();
 
     let gitBranch = "Not a git repo";
