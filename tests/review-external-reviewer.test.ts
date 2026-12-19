@@ -11,7 +11,7 @@ import { PassThrough } from "node:stream";
 // (claude/claude-code/agy/codex) when the role's routing names an external
 // model, instead of refusing it as a malformed "provider/id" selection.
 import { __testing } from "../extensions/gentle-ai.ts";
-import { EXTERNAL_REVIEWER_FAILURE, externalReviewerInvocation, resolveExternalReviewerLane, runExternalReviewer, type ExternalReviewerRequest } from "../lib/review-external-reviewer.ts";
+import { EXTERNAL_REVIEWER_FAILURE, EXTERNAL_REVIEWER_HARNESS_KINDS, EXTERNAL_REVIEWER_POSTURES, externalReviewerInvocation, resolveExternalReviewerLane, runExternalReviewer, type ExternalReviewerRequest } from "../lib/review-external-reviewer.ts";
 import type { ExternalProcess } from "../lib/external-attempt.ts";
 import {
 	REVIEW_HOST_RELAY_FAILURE,
@@ -98,9 +98,11 @@ test("claude runs headless text-only with the model flag and never grants edit p
 	for (const launcher of ["claude", "claude-code"] as const) {
 		const invocation = externalReviewerInvocation(launcher, "opus", PROMPT_BYTES);
 		assert.equal(invocation.command, "claude");
-		assert.deepEqual(invocation.args, ["-p", "--output-format", "text", "--model", "opus"]);
+		assert.deepEqual(invocation.args, ["-p", "--output-format", "text", "--tools", "Read,Grep,Glob,Skill", "--allowed-tools", "Read,Grep,Glob,Skill", "--setting-sources", "user,project", "--model", "opus"]);
 		assert.ok(!invocation.args.includes("acceptEdits"), "reviewers stay read-only: no acceptEdits");
 		assert.ok(!invocation.args.some((arg) => arg.includes("permission-mode")), "no permission-mode flag at all");
+		const tools = invocation.args[invocation.args.indexOf("--tools") + 1].split(",");
+		assert.deepEqual(tools.sort(), ["Glob", "Grep", "Read", "Skill"], "only read-only tools plus skills, never Bash/Edit/Write");
 	}
 });
 
@@ -114,13 +116,31 @@ test("codex execs with a read-only sandbox and the model flag", () => {
 test("agy takes the prompt as --print's value without accept-edits or skip-permissions", () => {
 	const invocation = externalReviewerInvocation("agy", "gemini-4-neon-high", PROMPT_BYTES);
 	assert.equal(invocation.command, "agy");
-	assert.deepEqual(invocation.args, [`--print=${PROMPT_BYTES.toString("utf8")}`, "--output-format", "text", "--model", "gemini-4-neon-high"]);
+	assert.deepEqual(invocation.args, [`--print=${PROMPT_BYTES.toString("utf8")}`, "--output-format", "text", "--mode", "plan", "--model", "gemini-4-neon-high"]);
 	assert.ok(!invocation.args.some((arg) => arg.includes("accept-edits")), "no accept-edits mode");
 	assert.ok(!invocation.args.some((arg) => arg.includes("dangerously-skip-permissions")), "no dangerous skip");
 });
 
 test("an unknown launcher throws instead of inventing an invocation", () => {
 	assert.throws(() => externalReviewerInvocation("codex-test", "m", PROMPT_BYTES), /not an external review harness kind/);
+});
+
+test("every declared harness posture is bounded read-only with skills and enables only declared kinds", () => {
+	// Future external harnesses must add a posture entry; this loop then pins it.
+	const kinds = Object.keys(EXTERNAL_REVIEWER_POSTURES).sort();
+	assert.deepEqual([...EXTERNAL_REVIEWER_HARNESS_KINDS].sort(), kinds);
+	for (const kind of kinds) {
+		const posture = EXTERNAL_REVIEWER_POSTURES[kind];
+		assert.ok(posture.readOnly.length > 0, `${kind} declares its read-only guarantee`);
+		assert.ok(posture.skills.length > 0, `${kind} declares how skills resolve`);
+		const invocation = externalReviewerInvocation(kind, "some-model", PROMPT_BYTES);
+		assert.equal(invocation.command, posture.command);
+		const joined = invocation.args.join(" ");
+		for (const forbidden of ["acceptEdits", "accept-edits", "dangerously-skip-permissions", "workspace-write", "--permission-mode"]) {
+			assert.ok(!joined.includes(forbidden), `${kind} never grants ${forbidden}`);
+		}
+		assert.ok(invocation.args.includes("some-model"), `${kind} passes the chosen model alias verbatim`);
+	}
 });
 
 // ---------------------------------------------------------------------------
@@ -138,7 +158,7 @@ test("the claude reviewer receives the exact prompt bytes on stdin in the reques
 	await new Promise((resolve) => setImmediate(resolve));
 	fake.close(0);
 	const outcome = await done;
-	assert.deepEqual(spawned, [{ command: "claude", args: ["-p", "--output-format", "text", "--model", "opus"], cwd: "/repo", env: { CLAUDE_CONFIG_DIR: "/isolated" } }]);
+	assert.deepEqual(spawned, [{ command: "claude", args: ["-p", "--output-format", "text", "--tools", "Read,Grep,Glob,Skill", "--allowed-tools", "Read,Grep,Glob,Skill", "--setting-sources", "user,project", "--model", "opus"], cwd: "/repo", env: { CLAUDE_CONFIG_DIR: "/isolated" } }]);
 	assert.deepEqual(fake.stdinChunks.map((chunk) => Buffer.from(chunk)), [PROMPT_BYTES], "the provider-materialized prompt bytes ride stdin verbatim");
 	assert.deepEqual(outcome, {
 		kind: "text",

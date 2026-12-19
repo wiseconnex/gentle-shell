@@ -25,13 +25,68 @@
 // lib/review-host-relay.ts; this module only reports what happened.
 
 import { spawn } from "node:child_process";
-import { HARNESS_KINDS, type ExternalProcess, type ExternalSpawn } from "./external-attempt.ts";
+import { type ExternalProcess, type ExternalSpawn } from "./external-attempt.ts";
 import { INPROCESS_REVIEWER_OUTPUT_MAX_BYTES, sanitizeErrorExcerpt } from "./inprocess-reviewer.ts";
 import { redactedLine } from "./agents-protocol.ts";
 
-/** The harness kinds a review slot may run on externally. Reuses the fallback lane's vocabulary verbatim. */
-export const EXTERNAL_REVIEWER_HARNESS_KINDS: ReadonlySet<string> = HARNESS_KINDS;
 export type ExternalReviewerHarness = "agy" | "claude" | "claude-code" | "codex";
+
+/**
+ * One external review harness's bounded posture (S2). This table is the single
+ * place a harness is enabled for review: a kind without an entry is refused
+ * before materialize (EXTERNAL_REVIEWER_HARNESS_KINDS derives from these
+ * keys), so a future external harness must declare how it stays read-only and
+ * how its skills resolve before RDD can use it.
+ */
+export interface ExternalReviewerPosture {
+	readonly command: string;
+	/** Human-readable read-only guarantee, pinned by tests. */
+	readonly readOnly: string;
+	/** How the harness resolves the skills/tools catalog under this invocation. */
+	readonly skills: string;
+	readonly args: (model: string, prompt: Buffer) => string[];
+}
+
+const claudePosture: ExternalReviewerPosture = {
+	command: "claude",
+	// Bounded read-only review tools plus skills: --tools removes every other
+	// built-in (no Bash/Edit/Write/NotebookEdit/WebFetch) and --allowed-tools
+	// pre-approves the four that remain in headless mode; --setting-sources
+	// loads the user/project skills catalog.
+	readOnly: "--tools Read,Grep,Glob,Skill; no permission-mode or accept-edits grant",
+	skills: "--setting-sources user,project resolves user, project and plugin skills",
+	args: (model) => [
+		"-p", "--output-format", "text",
+		"--tools", "Read,Grep,Glob,Skill",
+		"--allowed-tools", "Read,Grep,Glob,Skill",
+		"--setting-sources", "user,project",
+		...(model.length > 0 ? ["--model", model] : []),
+	],
+};
+
+export const EXTERNAL_REVIEWER_POSTURES: Readonly<Record<string, ExternalReviewerPosture>> = Object.freeze({
+	claude: claudePosture,
+	"claude-code": claudePosture,
+	codex: {
+		command: "codex",
+		readOnly: "--sandbox read-only; review prompts carried on stdin only",
+		skills: "reads AGENTS.md and repository docs from the candidate cwd; no skills flag in exec mode",
+		args: (model) => ["exec", "--skip-git-repo-check", "--sandbox", "read-only", ...(model.length > 0 ? ["-m", model] : [])],
+	},
+	agy: {
+		command: "agy",
+		readOnly: "--mode plan with no accept-edits or dangerously-skip-permissions",
+		skills: "print mode resolves skills unless --disable-slash-commands is passed",
+		// The prompt is --print's value (bare --print swallows the next flag).
+		args: (model, prompt) => [
+			`--print=${prompt.toString("utf8")}`, "--output-format", "text", "--mode", "plan",
+			...(model.length > 0 ? ["--model", model] : []),
+		],
+	},
+});
+
+/** The harness kinds a review slot may run on externally: only those with a declared posture. */
+export const EXTERNAL_REVIEWER_HARNESS_KINDS: ReadonlySet<string> = new Set(Object.keys(EXTERNAL_REVIEWER_POSTURES));
 
 export const EXTERNAL_REVIEWER_FAILURE = {
 	LAUNCH_FAILED: "launch-failed",
@@ -91,25 +146,9 @@ const defaultSpawn: ExternalSpawn = (command, args, options) =>
  * truncated.
  */
 export function externalReviewerInvocation(launcher: string, model: string, prompt: Buffer): { command: string; args: string[] } {
-	switch (launcher) {
-		case "claude":
-		case "claude-code": {
-			// Headless has no prompt to approve edits; without a permission-mode
-			// flag the CLI cannot edit files, which is exactly a reviewer's posture.
-			const args = ["-p", "--output-format", "text"];
-			if (model.length > 0) args.push("--model", model);
-			return { command: "claude", args };
-		}
-		case "codex":
-			return { command: "codex", args: ["exec", "--skip-git-repo-check", "--sandbox", "read-only", ...(model.length > 0 ? ["-m", model] : [])] };
-		case "agy": {
-			const args = [`--print=${prompt.toString("utf8")}`, "--output-format", "text"];
-			if (model.length > 0) args.push("--model", model);
-			return { command: "agy", args };
-		}
-		default:
-			throw new Error(`"${launcher}" is not an external review harness kind`);
-	}
+	const posture = EXTERNAL_REVIEWER_POSTURES[launcher];
+	if (posture === undefined) throw new Error(`"${launcher}" is not an external review harness kind`);
+	return { command: posture.command, args: posture.args(model, prompt) };
 }
 
 /**
