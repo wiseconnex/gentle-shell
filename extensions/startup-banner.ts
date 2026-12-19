@@ -8,7 +8,7 @@ import { resolveAnimationPolicy, type AnimationPolicy } from "../lib/animation-p
 import { PI_SUBCOMMANDS } from "../lib/gentle-shell-launcher.ts";
 import { gentlePiConfigHome } from "../lib/agent-home.ts";
 import { isChildSession } from "../lib/child-session.ts";
-import { getBranding } from "../lib/branding.ts";
+import { getBranding, paintGradientAt } from "../lib/branding.ts";
 
 
 import { BANNER_COLORS, DEFAULT_BANNER_CONFIG, type BannerColor, type BannerConfig } from "../lib/banner-config.ts";
@@ -150,7 +150,7 @@ type CellType =
   | "dim"
   | "accent"
   | "none";
-type LayoutCell = { char: string; type: CellType };
+type LayoutCell = { char: string; type: CellType; gradientT?: number };
 type LogoCellType = Extract<
   CellType,
   "banner" | "logo-tip" | "logo-fresh" | "logo-ink"
@@ -701,6 +701,10 @@ export default function (pi: ExtensionAPI) {
     // below (sideBySideMinWidth, the per-width fallbacks) keeps working.
     const branding = getBranding();
     const logoBase = padLines(branding.logo);
+    // The fork's brand gradient, when set, colors the rendered logo cells
+    // horizontally (column / logo width -> from -> to) instead of the banner
+    // palette; every other cell keeps the palette.
+    const logoGradient = branding.gradient;
     void warmupLetterStrokes();
 
     let gitBranch = "Not a git repo";
@@ -873,10 +877,18 @@ export default function (pi: ExtensionAPI) {
             // static ink instead of through the pen. The layout contract is
             // unchanged either way.
             const logoIsBuiltIn = branding.logo.length === TEXT_LOGO.length && branding.logo.every((row, index) => row === TEXT_LOGO[index]);
-            const penLogoCells = (line: string, rowIdx: number): LayoutCell[] =>
-              logoIsBuiltIn
+            const penLogoCells = (line: string, rowIdx: number): LayoutCell[] => {
+              const cells = logoIsBuiltIn
                 ? buildPenLogoLine(line, rowIdx, logoBase.lines.length, tick)
                 : Array.from(line, (ch) => ({ char: ch, type: (ch === " " ? "none" : "logo-ink") as CellType }));
+              if (!logoGradient) return cells;
+              // The gradient position is the cell's own column index over the
+              // padded logo width, so the color is constant along vertical strokes.
+              return cells.map((cell, column) => cell.char === " " ? cell : {
+                ...cell,
+                gradientT: logoBase.width > 1 ? column / (logoBase.width - 1) : 0,
+              });
+            };
             if (state.mode === "minimal") {
               if (bannerConfig.showTextLogo) {
                 if (width >= logoBase.width + 2) {
@@ -1135,6 +1147,13 @@ export default function (pi: ExtensionAPI) {
 
                   if (glintOnCell) {
                     line += `\x1b[1m` + rgb(255, 245, 252, cell.char) + `\x1b[22m`;
+                    continue;
+                  }
+
+                  // The fork's brand gradient replaces the palette for the logo
+                  // cells only (sparkle and glint keep their own effects).
+                  if (logoGradient && cell.gradientT !== undefined) {
+                    line += paintGradientAt(logoGradient.from, logoGradient.to, cell.gradientT, cell.char);
                     continue;
                   }
 

@@ -399,6 +399,90 @@ test("startup banner renders the fork-local branding logo and name", async (t) =
 	}
 });
 
+// The fork's brand gradient colors the rendered logo cells horizontally
+// (column / logo width -> from -> to) instead of the banner palette; the rest
+// of the banner keeps the palette.
+test("startup banner paints the custom logo cells with the brand gradient, the rest keeps the palette", async (t) => {
+	const brandingDir = join(tmpdir(), "gp-banner-gradient-dir");
+	mkdirSync(join(brandingDir, "assets"), { recursive: true });
+	const customLogo = [
+		"AAACCCCEEE         ",
+		"AACCC   CCC        ",
+		"ACC C   CC         ",
+		"AC  C   C          ",
+		"AC  CCCCCC         ",
+		"AC  C   C          ",
+		"ACC C   CC         ",
+		"AACCC   CCC        ",
+		"   EEE             ",
+		"   EEEE            ",
+		"   EEEEE           ",
+	];
+	writeFileSync(join(brandingDir, "assets", "logo-ascii.txt"), customLogo.join("\n") + "\n");
+	writeFileSync(join(brandingDir, "branding.json"), JSON.stringify({
+		name: "Acme Shell", glyph: "◆", headerColor: "#ff8800",
+		gradient: { from: "#000000", to: "#ffffff" },
+		logo: { asciiFile: "assets/logo-ascii.txt", mark: "" },
+	}));
+	const previousBrandingDir = process.env.GENTLE_SHELL_BRANDING_DIR;
+	process.env.GENTLE_SHELL_BRANDING_DIR = brandingDir;
+	const configHome = mkdtempSync(join(tmpdir(), "gp-banner-gradient-home-"));
+	writeFileSync(join(configHome, "animations.json"), JSON.stringify({ schema: "gentle-pi.animations/v1", policy: "potato" }));
+	const previousHome = process.env.GENTLE_PI_CONFIG_HOME;
+	process.env.GENTLE_PI_CONFIG_HOME = configHome;
+	t.after(() => {
+		if (previousBrandingDir === undefined) delete process.env.GENTLE_SHELL_BRANDING_DIR;
+		else process.env.GENTLE_SHELL_BRANDING_DIR = previousBrandingDir;
+		if (previousHome === undefined) delete process.env.GENTLE_PI_CONFIG_HOME;
+		else process.env.GENTLE_PI_CONFIG_HOME = previousHome;
+		rmSync(brandingDir, { recursive: true, force: true });
+		rmSync(configHome, { recursive: true, force: true });
+	});
+	t.mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"] });
+	t.mock.method(fs, "readFile", async () => JSON.stringify({ showRose: false, showTextLogo: true, color: "pink" }));
+	t.mock.method(fs, "readdir", async () => [] as any);
+	syncBuiltinESMExports();
+	t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+	const argv = process.argv;
+	process.argv = ["node"];
+	t.after(() => { process.argv = argv; });
+	for (const [key, value] of [["rows", 40], ["columns", 160]] as const) {
+		const descriptor = Object.getOwnPropertyDescriptor(process.stdout, key);
+		Object.defineProperty(process.stdout, key, { configurable: true, writable: true, value });
+		t.after(() => descriptor ? Object.defineProperty(process.stdout, key, descriptor) : Reflect.deleteProperty(process.stdout, key));
+	}
+	let start: Function;
+	let shutdown: Function;
+	let header: { render(width: number): string[]; dispose(): void };
+	const { default: coldStartup } = await import(new URL("../extensions/startup-banner.ts?gradient-logo", import.meta.url).href) as typeof import("../extensions/startup-banner.ts");
+	coldStartup({ on: (name: string, fn: Function) => {
+		if (name === "session_start") start = fn;
+		if (name === "session_shutdown") shutdown = fn;
+	}, registerCommand() {}, getCommands: () => [], getAllTools: () => [] } as unknown as ExtensionAPI);
+	await start!({}, { hasUI: true, cwd: "/fixture", ui: { setHeader: (factory: Function) => {
+		header = factory({ requestRender() {} }, { fg: (_role: string, text: string) => text });
+	} } });
+	t.mock.timers.tick(200);
+	for (let i = 0; i < 5; i++) await Promise.resolve();
+	try {
+		const wide = header!.render(160).join("\n");
+		assert.match(stripAnsi(wide), /AAACCCCEEE/, "the custom logo rows are rendered");
+		// The logo is padded to width 19, so column c interpolates at c/18:
+		// the first ink column sits at the `from` endpoint and column 8 at 8/18*255 = 113.
+		assert.ok(wide.includes("\x1b[38;2;0;0;0mA\x1b[39m"), "logo cells start at the gradient's `from` color");
+		assert.ok(wide.includes("\x1b[38;2;113;113;113mE\x1b[39m"), "logo cells interpolate toward the gradient's `to` color");
+		assert.doesNotMatch(wide, /\x1b\[38;2;255;140;210m[ACE]/, "the palette no longer paints the custom logo's ink");
+		// The rest of the banner keeps the palette (the pink label color).
+		assert.match(wide, /\x1b\[38;2;200;100;160m/, "stats labels keep the banner palette");
+		// Below the logo's minimum width the fallback keeps today's behavior.
+		const narrow = stripAnsi(header!.render(16).join("\n"));
+		assert.match(narrow, /◆ Acme Shell ◆/);
+	} finally {
+		header!.dispose();
+		shutdown!();
+	}
+});
+
 test("startup banner counts MCP servers from the active Pi agent dir", async (t) => {
 	const agentDir = join(tmpdir(), "gp-banner-agent-dir");
 	const previousAgentDir = process.env.PI_CODING_AGENT_DIR;

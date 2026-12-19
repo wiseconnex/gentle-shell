@@ -3,7 +3,8 @@ import test, { type TestContext } from "node:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { BUILT_IN_LOGO, DEFAULT_BRANDING, getBranding, headerBrand, paintHex, shellBarBrand } from "../lib/branding.ts";
+import { BUILT_IN_LOGO, DEFAULT_BRANDING, brandForeground, getBranding, headerBrand, paintGradient, paintGradientAt, paintHex, shellBarBrand } from "../lib/branding.ts";
+import { stripAnsi } from "../lib/terminal-theme.ts";
 
 // A fork-local branding directory: its absolute path is handed to the loader as
 // GENTLE_SHELL_BRANDING_DIR, so no test touches process.env or the real home.
@@ -32,6 +33,7 @@ test("an absent branding file resolves to the exact defaults", (t) => {
 	assert.equal(branding.name, "Gentle Shell");
 	assert.equal(branding.glyph, "✿");
 	assert.equal(branding.headerColor, "");
+	assert.equal(branding.gradient, null);
 	assert.equal(branding.mark, "");
 	assert.deepEqual(branding.logo, BUILT_IN_LOGO);
 });
@@ -78,6 +80,61 @@ test("the built-in logo rows are pinned to the startup-banner constant and the s
 	assert.notDeepEqual(asset, textLogo, "the fork ships a custom logo, not the built-in one");
 });
 
+test("a valid gradient is parsed, an invalid one is ignored", (t) => {
+	const dir = brandingDir(t, { "branding.json": customConfig({ gradient: { from: "#e2c187", to: "#8f6f3f" } }) });
+	assert.deepEqual(getBranding({ GENTLE_SHELL_BRANDING_DIR: dir }).gradient, { from: "#e2c187", to: "#8f6f3f" });
+	for (const bad of [
+		"gold", 42, null, [],
+		{},
+		{ from: "#e2c187" },
+		{ to: "#8f6f3f" },
+		{ from: "orange", to: "#8f6f3f" },
+		{ from: "#e2c187", to: "#f00" },
+		{ from: "#e2c187", to: "#8f6f3fff" },
+		{ from: "#e2c187", to: "ff8800" },
+	]) {
+		const invalid = brandingDir(t, { "branding.json": customConfig({ gradient: bad }) });
+		assert.equal(getBranding({ GENTLE_SHELL_BRANDING_DIR: invalid }).gradient, null, JSON.stringify(bad));
+	}
+	// An absent gradient keeps the default.
+	assert.equal(getBranding({ GENTLE_SHELL_BRANDING_DIR: brandingDir(t, { "branding.json": customConfig({}) }) }).gradient, null);
+});
+
+// The shipped fork-local branding ships the Wise Code gradient.
+const SHIPPED_GRADIENT = { from: "#e2c187", to: "#8f6f3f" };
+
+test("the gradient wins over headerColor for the brand foreground", () => {
+	const fg = (role: string, text: string) => `<${role}>${text}</${role}>`;
+	const branding = { ...DEFAULT_BRANDING, headerColor: "#ff8800", gradient: SHIPPED_GRADIENT };
+	const painted = brandForeground(branding, "accent", "✿ x", fg);
+	assert.equal(painted, paintGradient("#e2c187", "#8f6f3f", "✿ x"), "the whole text carries the gradient");
+	assert.doesNotMatch(painted, /\x1b\[38;2;255;136;0m/, "headerColor loses");
+	assert.doesNotMatch(painted, /<accent>/, "the theme role loses");
+	// Without a gradient the fork headerColor still wins over the role.
+	assert.equal(brandForeground({ ...branding, gradient: null }, "accent", "✿", fg), paintHex("#ff8800", "✿"));
+});
+
+test("paintGradient interpolates linearly and keeps the text", () => {
+	const painted = paintGradient("#000000", "#ffffff", "abc");
+	assert.equal(stripAnsi(painted), "abc", "every character survives, uncolored text is byte-identical");
+	assert.equal(painted,
+		"\x1b[38;2;0;0;0ma\x1b[39m\x1b[38;2;128;128;128mb\x1b[39m\x1b[38;2;255;255;255mc\x1b[39m",
+		"endpoints and midpoint interpolate linearly, each char reset to the default foreground");
+	// Spaces stay plain; they still occupy a position.
+	assert.equal(paintGradient("#000000", "#ffffff", "a c"),
+		"\x1b[38;2;0;0;0ma\x1b[39m \x1b[38;2;255;255;255mc\x1b[39m");
+	// A single character sits at the `from` endpoint.
+	assert.equal(paintGradient("#000000", "#ffffff", "✿"), "\x1b[38;2;0;0;0m✿\x1b[39m");
+});
+
+test("paintGradientAt interpolates a single position with clamping", () => {
+	assert.equal(paintGradientAt("#000000", "#ffffff", 0, "x"), "\x1b[38;2;0;0;0mx\x1b[39m");
+	assert.equal(paintGradientAt("#000000", "#ffffff", 0.5, "x"), "\x1b[38;2;128;128;128mx\x1b[39m");
+	assert.equal(paintGradientAt("#000000", "#ffffff", 1, "x"), "\x1b[38;2;255;255;255mx\x1b[39m");
+	assert.equal(paintGradientAt("#000000", "#ffffff", 2, "x"), paintGradientAt("#000000", "#ffffff", 1, "x"), "t clamps to 1");
+	assert.equal(paintGradientAt("#000000", "#ffffff", -1, "x"), paintGradientAt("#000000", "#ffffff", 0, "x"), "t clamps to 0");
+});
+
 test("the shipped branding directory resolves to the Wise Code brand", (t) => {
 	// The repo's branding/ ships the fork's brand (Wise Code); without the env
 	// override the loader resolves it module-relatively and reads it.
@@ -85,6 +142,7 @@ test("the shipped branding directory resolves to the Wise Code brand", (t) => {
 	assert.equal(branding.name, "Wise Code");
 	assert.equal(branding.glyph, "❖");
 	assert.equal(branding.headerColor, "#e2c187");
+	assert.deepEqual(branding.gradient, SHIPPED_GRADIENT, "the shipped branding ships the Wise gradient");
 	assert.equal(branding.logo.length, BUILT_IN_LOGO.length);
 	assert.notDeepEqual(branding.logo, BUILT_IN_LOGO);
 	assert.ok(branding.mark.includes("<svg"), "the shipped mark is the Wise logo svg");

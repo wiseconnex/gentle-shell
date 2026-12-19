@@ -13,7 +13,9 @@
 //
 // Themes stay independent: `headerColor` paints only the brand section with a
 // raw truecolor foreground and never adds or replaces a theme role. When it is
-// empty, every surface behaves exactly as before.
+// empty, every surface behaves exactly as before. An optional brand color
+// `gradient` (two hex endpoints) paints those same brand surfaces from left to
+// right and wins over `headerColor` for the brand paint.
 
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { isAbsolute, join, relative } from "node:path";
@@ -44,6 +46,12 @@ export const BUILT_IN_LOGO: readonly string[] = [
 const BUILT_IN_LOGO_ROWS = BUILT_IN_LOGO.length;
 const BUILT_IN_LOGO_MAX_WIDTH = Math.max(...BUILT_IN_LOGO.map((row) => row.length));
 
+/** A linear brand color gradient: two `#rrggbb` endpoints, `from` (left) to `to` (right). */
+export interface BrandingGradient {
+	from: string;
+	to: string;
+}
+
 /** The fork-local branding values, all resolved: a custom logo is validated against the built-in geometry. */
 export interface Branding {
 	/** The product name shown by the shell bar, sidebar banner, banner fallback and Herdr brand row. */
@@ -52,6 +60,8 @@ export interface Branding {
 	glyph: string;
 	/** "" keeps today's theme accent; a `#rrggbb` hex paints the brand section with a raw truecolor foreground. */
 	headerColor: string;
+	/** Set, the brand paint interpolates from `from` to `to` across the whole brand text and wins over `headerColor`; null keeps today's paint. */
+	gradient: BrandingGradient | null;
 	/** The startup banner's logo rows: the custom file when valid, else the built-in logo. */
 	logo: string[];
 	/** The mark SVG source when `logo.mark` resolves inside the branding dir, else "". */
@@ -62,6 +72,7 @@ const DEFAULT_BRANDING_FROZEN: Branding = Object.freeze({
 	name: DEFAULT_BRANDING_NAME,
 	glyph: DEFAULT_BRANDING_GLYPH,
 	headerColor: "",
+	gradient: null,
 	logo: [...BUILT_IN_LOGO],
 	mark: "",
 });
@@ -74,6 +85,17 @@ const BRANDING_DIR_ENV = "GENTLE_SHELL_BRANDING_DIR";
 
 function isNonEmptyText(value: unknown): value is string {
 	return typeof value === "string" && value.trim().length > 0;
+}
+
+// Two hex endpoints, or no gradient: an empty, absent or malformed value is
+// ignored, never an error.
+function parseGradient(value: unknown): BrandingGradient | null {
+	if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
+	const record = value as Record<string, unknown>;
+	const from = typeof record.from === "string" ? record.from : "";
+	const to = typeof record.to === "string" ? record.to : "";
+	if (!HEX_COLOR.test(from) || !HEX_COLOR.test(to)) return null;
+	return Object.freeze({ from, to });
 }
 
 // Relative paths only, and only inside the branding dir: traversal
@@ -148,6 +170,7 @@ export function getBranding(env: NodeJS.ProcessEnv = process.env): Branding {
 		name: isNonEmptyText(record.name) ? record.name : DEFAULT_BRANDING_NAME,
 		glyph: isNonEmptyText(record.glyph) ? record.glyph : DEFAULT_BRANDING_GLYPH,
 		headerColor: typeof record.headerColor === "string" && HEX_COLOR.test(record.headerColor) ? record.headerColor : "",
+		gradient: parseGradient(record.gradient),
 		logo: logo ?? [...BUILT_IN_LOGO],
 		mark: typeof markFile === "string" ? readFileInside(dir, markFile) ?? "" : "",
 	});
@@ -161,8 +184,33 @@ export function paintHex(hex: string, text: string): string {
 	return `\x1b[38;2;${red};${green};${blue}m${text}\x1b[39m`;
 }
 
-/** The brand's foreground: the fork's `headerColor` when set, else the given theme role. */
+function hexRgb(hex: string): [number, number, number] {
+	return [parseInt(hex.slice(1, 3), 16), parseInt(hex.slice(3, 5), 16), parseInt(hex.slice(5, 7), 16)];
+}
+
+/** The gradient's truecolor foreground at position `t` (0 = `from`, 1 = `to`; clamped) around one character. */
+export function paintGradientAt(from: string, to: string, t: number, char: string): string {
+	const [fromRed, fromGreen, fromBlue] = hexRgb(from);
+	const [toRed, toGreen, toBlue] = hexRgb(to);
+	const position = Math.min(1, Math.max(0, t));
+	const mix = (a: number, b: number) => Math.round(a + (b - a) * position);
+	return `\x1b[38;2;${mix(fromRed, toRed)};${mix(fromGreen, toGreen)};${mix(fromBlue, toBlue)}m${char}\x1b[39m`;
+}
+
+/**
+ * The brand gradient across a text: every visible character interpolates RGB
+ * linearly from `from` to `to` across the string's character positions (spaces
+ * stay plain), each reset to the default foreground.
+ */
+export function paintGradient(from: string, to: string, text: string): string {
+	const chars = Array.from(text);
+	const span = Math.max(1, chars.length - 1);
+	return chars.map((char, index) => char === " " ? char : paintGradientAt(from, to, index / span, char)).join("");
+}
+
+/** The brand's foreground: the fork's gradient when set, else its `headerColor`, else the given theme role. */
 export function brandForeground(branding: Branding, role: string, text: string, fg: (color: string, text: string) => string): string {
+	if (branding.gradient) return paintGradient(branding.gradient.from, branding.gradient.to, text);
 	return branding.headerColor ? paintHex(branding.headerColor, text) : fg(role, text);
 }
 
