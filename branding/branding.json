@@ -2,6 +2,7 @@
   "name": "Wise Code",
   "glyph": "❖",
   "headerColor": "#e2c187",
+  "gradient": { "from": "#e2c187", "to": "#8f6f3f" },
   "logo": {
     "asciiFile": "assets/logo-ascii.txt",
     "mark": "assets/icon.svg"

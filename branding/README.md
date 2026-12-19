@@ -12,6 +12,7 @@ product and restyle its brand without diverging from the shared theme files.
 | `name`        | The product name shown by the TUI shell bar, sidebar banner, banner fallback and the Herdr brand row. | `"Gentle Shell"` |
 | `glyph`       | The brand glyph shown beside the name.                                                     | `"✿"`              |
 | `headerColor` | `""` or a `#rrggbb` hex. Set, it paints **only the brand section** (shell bar brand segment and glyph, header/title-row brand, sidebar banner glyphs, Herdr brand mark) with a raw truecolor foreground. Empty, every surface keeps today's theme accent. Themes stay independent: no theme role is added or replaced. | `""` |
+| `gradient` | Optional `{ "from": "#rrggbb", "to": "#rrggbb" }`. Set, it paints the brand surfaces as a left-to-right truecolor gradient (each visible character interpolates from `from` to `to`; spaces stay plain) and **overrides `headerColor` for the brand paint**: the shell bar brand segment, the header/title-row brand, the sidebar banner's whole `glyph name glyph` heading, and the startup banner's logo cells (colored horizontally, by column over the logo width). Empty, absent, or a gradient whose endpoints are not valid `#rrggbb` hex falls back to no gradient. | `null` |
 | `logo.asciiFile` | Relative path (inside this directory) to the startup banner's logo rows. The file must have exactly the built-in row count (11) and each row at most the built-in maximum width (120 characters), or the custom logo is ignored and the built-in one is used. | `"assets/logo-ascii.txt"` |
 | `logo.mark`   | Relative path (inside this directory) to a mark SVG for the Herdr Desktop brand row; empty keeps the shipped mark. | `""` |
 
@@ -28,13 +29,21 @@ The shipped defaults equal today's values byte for byte, so an untouched
   (`glyph + space + name`; the default name keeps the lowercase
   `✿ gentle shell`) and the header/title-row brand glyph and wordmark.
 - **Sidebar banner** (`lib/shell-sidebar-banner.ts`): the centered
-  `glyph name glyph` heading and its accent glyphs.
+  `glyph name glyph` heading and its accent glyphs. With a gradient, the whole
+  heading carries the gradient instead of the per-role paint.
 - **Startup banner** (`extensions/startup-banner.ts`): the logo rows (the
   row-count/width contract above keeps the responsive layout and span math
   intact). The animated pen is bound to the built-in glyph geometry, so a
-  custom logo renders as the completed static ink in the same palette.
+  custom logo renders as the completed static ink in the same palette. With a
+  gradient, the rendered logo cells carry the gradient (horizontal, by column
+  over the logo width) instead of the banner palette; the rest of the banner
+  keeps the palette, in both the static and animated paths.
 - **Herdr Desktop** (`herdr/mods/gentle-sidebar`): the brand row's name, mark
-  accent and mark, read from the generated `branding.generated.js`.
+  accent and mark, read from the generated `branding.generated.js`. The
+  gradient is TUI-only: Herdr Desktop keeps the mark SVG and the brand text as
+  today (`#e2c187` / the mark SVG's own radial gold) — gpui-kit's
+  `linear_gradient` is a background API, not a text foreground, so the brand
+  text cannot carry the gradient yet.
 
 ## Changing the branding
 

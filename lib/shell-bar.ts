@@ -124,8 +124,9 @@ const ROLE = {
 export const SHELL_BAR_BRAND = "✿ gentle shell";
 // The rendered brand comes from the fork-local branding (lib/branding.ts): at
 // the defaults it is byte-identical to SHELL_BAR_BRAND above. The brand's
-// foreground is the fork's headerColor when set, else ROLE.BRAND — only the
-// brand section, never the theme's other roles.
+// foreground is the fork's gradient when set (painted across the whole brand
+// text), else its headerColor, else ROLE.BRAND — only the brand section, never
+// the theme's other roles.
 const brandPaint = (theme: ShellBarTheme, branding: Branding, text: string): string =>
 	brandForeground(branding, ROLE.BRAND, text, (color, painted) => theme.fg(color, painted));
 export const SHELL_BAR_SEPARATOR = "⟡";

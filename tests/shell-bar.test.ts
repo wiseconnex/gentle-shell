@@ -25,6 +25,7 @@ import {
 	type ShellBarTheme,
 } from "../lib/shell-bar.ts";
 import { REVIEW_SCOPE_UNAVAILABLE } from "../lib/review-sidebar-state.ts";
+import { paintGradient } from "../lib/branding.ts";
 import { stripAnsi } from "../lib/terminal-theme.ts";
 import { CARD_STYLE, cardStyle, setCardStyle, type CardStyle } from "../lib/shell-card.ts";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -281,6 +282,22 @@ test("branding overrides the bar's name and paints only the brand section with t
 	assert.match(text, /\x1b\[38;2;255;136;0m✿ Acme Shell\x1b\[39m/);
 	const title = renderShellTitleRow(model(), plainTheme, 240);
 	assert.match(title, /\x1b\[38;2;255;136;0m✿\x1b\[39m gentle-pi/);
+});
+
+// A gradient paints the brand across its whole text, on every brand surface,
+// and never through the theme's roles.
+test("branding paints the bar, header and title brand with the gradient instead of a role", (t) => {
+	useBranding(t, { name: "Acme Shell", glyph: "◆", gradient: { from: "#000000", to: "#ffffff" } });
+	const gradient = paintGradient("#000000", "#ffffff", "◆ Acme Shell");
+	const [line] = renderShellBar(model(), taggedTheme, 400);
+	assert.ok(line.includes(gradient), "the compact bar's brand segment carries the gradient");
+	assert.doesNotMatch(line, /<accent>◆ Acme Shell/, "the theme role loses to the gradient");
+	// The header-row brand follows the gradient too.
+	const { text } = renderShellHeaderBar(buildShellHeaderModel(model()), taggedTheme, 120);
+	assert.ok(text.includes(gradient));
+	// The title-row identity glyph sits at the gradient's `from` endpoint.
+	const title = renderShellTitleRow(model(), plainTheme, 240);
+	assert.match(title, /\x1b\[38;2;0;0;0m◆\x1b\[39m gentle-pi/);
 });
 
 test("renderShellBar shows the branch as dirty-neutral and omits it outside git", () => {
