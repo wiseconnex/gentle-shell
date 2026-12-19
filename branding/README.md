@@ -53,6 +53,7 @@ The shipped defaults equal today's values byte for byte, so an untouched
 
 1. Edit `branding.json` and, if needed, the assets in `assets/` (or point
    `logo.asciiFile`/`logo.mark` at new relative paths inside this directory).
+1b. The wordmark source is `assets/wise-flow-logo.svg` (the official WiseConnex `WiseFlow-Logo.svg`); regenerate the TUI banner rows with `python3 branding/tools/logo_ascii.py branding/assets/wise-flow-logo.svg branding/assets/logo-ascii.txt` (needs `rsvg-convert` + ImageMagick; output is 11 rows, 120 cols max).
 2. For the Herdr Desktop brand row, update
    `herdr/mods/gentle-sidebar/branding.generated.js` from `branding.json`
    (`{ name, headerColor, markSvg }`). If you set `logo.mark`, the mark SVG must
