@@ -36,6 +36,19 @@ import { isAbsolute, join } from "node:path";
 import { completeSimple } from "@earendil-works/pi-ai/compat";
 import { reviewerStreamLimits, publishReviewerProgress } from "./reviewer-stream.ts";
 import { gentleAiIsolationEnv, resolveGentleAiBinary } from "./gentle-ai-binary.ts";
+// Fork-local external review lane (odd/tasks/review-external-lane.md): a slot
+// whose caller resolved an external harness/model runs through that CLI
+// instead of the in-process registry completion below. The hook is minimal:
+// one request field, one validation branch, one prepare branch.
+import {
+	EXTERNAL_REVIEWER_FAILURE,
+	EXTERNAL_REVIEWER_HARNESS_KINDS,
+	runExternalReviewer,
+	type ExternalReviewerFailureCode,
+	type ExternalReviewerLane,
+	type ExternalReviewerOutcome,
+	type ExternalReviewerRequest,
+} from "./review-external-reviewer.ts";
 import {
 	INPROCESS_REVIEWER_FAILURE,
 	resolveInProcessReviewerModel,
@@ -395,6 +408,14 @@ export interface ReviewHostRelayRequest {
 	 */
 	readonly piTimeoutMs?: number;
 	readonly signal?: AbortSignal;
+	/**
+	 * Fork-local external lane (odd/tasks/review-external-lane.md S1): when
+	 * set, the reviewer completion runs this harness CLI headlessly with
+	 * `model` instead of resolving `selection` through the in-process model
+	 * registry — no registry is needed and none is consulted. The materialized
+	 * prompt bytes and the submit path are unchanged.
+	 */
+	externalReviewer?: ExternalReviewerLane;
 }
 
 export interface ReviewHostRelayResult {
@@ -573,6 +594,35 @@ function relayReviewerRefusalError(
 	}
 }
 
+/** The external-lane twin of `runReviewer`: the same seam, injectable for tests. */
+export type ExternalReviewerRunner = (request: ExternalReviewerRequest) => Promise<ExternalReviewerOutcome>;
+
+// Maps one external reviewer refusal onto a typed relay error (fork-local
+// external lane). TIMED_OUT reuses PI_TIMED_OUT and generic failures reuse
+// PI_FAILED with the same semantics the in-process completion's mappings
+// carry; empty output and the output bound reuse their REVIEWER_* kinds.
+function relayExternalReviewerRefusalError(outcome: Extract<ExternalReviewerOutcome, { kind: "refused" }>): ReviewHostRelayError {
+	const details = { ...(outcome.evidence === undefined ? {} : { reviewerEvidence: outcome.evidence }) };
+	const code: ExternalReviewerFailureCode = outcome.code;
+	switch (code) {
+		case EXTERNAL_REVIEWER_FAILURE.TIMED_OUT:
+			return new ReviewHostRelayError(REVIEW_HOST_RELAY_FAILURE.PI_TIMED_OUT, "pi", outcome.message, { ...details, timedOut: true });
+		case EXTERNAL_REVIEWER_FAILURE.ABORTED:
+			return new ReviewHostRelayError(REVIEW_HOST_RELAY_FAILURE.REVIEWER_ABORTED, "pi", outcome.message, details);
+		case EXTERNAL_REVIEWER_FAILURE.EMPTY_OUTPUT:
+			return new ReviewHostRelayError(REVIEW_HOST_RELAY_FAILURE.REVIEWER_EMPTY_OUTPUT, "pi", outcome.message, details);
+		case EXTERNAL_REVIEWER_FAILURE.OUTPUT_TOO_LARGE:
+			return new ReviewHostRelayError(REVIEW_HOST_RELAY_FAILURE.REVIEWER_OUTPUT_TOO_LARGE, "pi", outcome.message, details);
+		case EXTERNAL_REVIEWER_FAILURE.LAUNCH_FAILED:
+		case EXTERNAL_REVIEWER_FAILURE.FAILED:
+			return new ReviewHostRelayError(REVIEW_HOST_RELAY_FAILURE.PI_FAILED, "pi", outcome.message, details);
+		default: {
+			const unreachable: never = code;
+			return new ReviewHostRelayError(REVIEW_HOST_RELAY_FAILURE.PI_FAILED, "pi", `unrecognized external reviewer refusal code ${String(unreachable)}`, details);
+		}
+	}
+}
+
 function assertTokens(name: string, tokens: readonly string[]): void {
 	if (tokens.length === 0) throw new TypeError(`Pi host relay requires the provider-issued ${name} tokens`);
 	if (tokens.some((token) => typeof token !== "string" || token.length === 0)) {
@@ -589,6 +639,24 @@ function assertTokens(name: string, tokens: readonly string[]): void {
  */
 function validateReviewerSelectionConfiguration(request: ReviewHostRelayRequest): { reviewerRegistry: InProcessReviewerRegistry; selection: string; thinking?: string; tier?: "standard" | "fast"; routingKey: string } {
 	const routingKey = typeof request.routingKey === "string" && request.routingKey.length > 0 ? request.routingKey : "review capture";
+	// Fork-local external lane: the caller already resolved the harness and
+	// model, so only their shape is validated here — the in-process registry
+	// and "provider/id" checks below do not apply (an external CLI needs no
+	// Pi model registry). Fail-closed: an unknown harness or an empty model
+	// is a typed configuration refusal, never a launch.
+	if (request.externalReviewer !== undefined) {
+		if (!EXTERNAL_REVIEWER_HARNESS_KINDS.has(request.externalReviewer.launcher) || request.externalReviewer.model.length === 0) {
+			const cause = EXTERNAL_REVIEWER_HARNESS_KINDS.has(request.externalReviewer.launcher)
+				? "no model"
+				: `harness ${JSON.stringify(request.externalReviewer.launcher)} that is not one of ${[...EXTERNAL_REVIEWER_HARNESS_KINDS].sort().join(", ")}`;
+			throw new ReviewHostRelayError(
+				REVIEW_HOST_RELAY_FAILURE.REVIEWER_CONFIG_INVALID,
+				"pi",
+				`Pi host relay reviewer launch configuration is invalid: the ${routingKey} external reviewer lane carries ${cause}`,
+			);
+		}
+		return { reviewerRegistry: request.reviewerRegistry as InProcessReviewerRegistry, selection: request.selection as string, routingKey };
+	}
 	if (request.reviewerRegistry === undefined) {
 		throw new ReviewHostRelayError(
 			REVIEW_HOST_RELAY_FAILURE.REVIEWER_CONFIG_INVALID,
@@ -658,6 +726,7 @@ function snapshotReviewHostRelayRequest(request: ReviewHostRelayRequest): Review
 		...request,
 		captureArgumentTokens: Object.freeze([...request.captureArgumentTokens]),
 		...(submission === undefined ? {} : { submission }),
+		...(request.externalReviewer === undefined ? {} : { externalReviewer: Object.freeze({ ...request.externalReviewer }) }),
 		...reviewerSelection,
 		gentleAiExecutable,
 		environment,
@@ -675,6 +744,7 @@ function snapshotReviewHostRelayRequest(request: ReviewHostRelayRequest): Review
 export async function prepareReviewHostRelaySlot(
 	request: ReviewHostRelayRequest,
 	runReviewer: typeof runInProcessReviewer = runInProcessReviewer,
+	runExternalReviewerFn: ExternalReviewerRunner = runExternalReviewer,
 ): Promise<ReviewHostRelayPreparedResult> {
 	// Copy mutable transport configuration before the first async boundary. The
 	// supplied AbortSignal intentionally stays live across materialize, reviewer,
@@ -736,6 +806,44 @@ export async function prepareReviewHostRelaySlot(
 	// materialized. The explicit request timeout is a test seam that wins over
 	// both the user-owned environment override and the scale-derived bound.
 	const piTimeoutMs = preparedRequest.piTimeoutMs ?? resolveReviewHostRelayPiTimeoutMs(promptBytes.length, preparedRequest.environment);
+
+	// Fork-local external lane (odd/tasks/review-external-lane.md S2): the same
+	// frozen prompt bytes go to the harness CLI on stdin, and its refusals map
+	// onto the same typed kinds the in-process completion produces.
+	if (preparedRequest.externalReviewer !== undefined) {
+		const external = preparedRequest.externalReviewer;
+		const externalStartedAt = Date.now();
+		let externalOutcome: ExternalReviewerOutcome;
+		try {
+			externalOutcome = await runExternalReviewerFn({
+				launcher: external.launcher,
+				model: external.model,
+				routingKey: preparedRequest.routingKey!,
+				prompt: promptBytes,
+				cwd: preparedRequest.targetCwd!,
+				env: preparedRequest.environment!,
+				timeoutMs: piTimeoutMs,
+				...(preparedRequest.signal === undefined ? {} : { signal: preparedRequest.signal }),
+			});
+		} catch (error) {
+			throw new ReviewHostRelayError(
+				REVIEW_HOST_RELAY_FAILURE.PI_FAILED,
+				"pi",
+				`the external reviewer completion could not run: ${sanitizeErrorExcerpt(error)}`,
+				{ elapsedMs: Date.now() - externalStartedAt, timeoutMs: piTimeoutMs },
+			);
+		}
+		if (externalOutcome.kind === "refused") throw relayExternalReviewerRefusalError(externalOutcome);
+		const externalResultBytes = Buffer.from(externalOutcome.text, "utf8");
+		const externalPrepared = Object.freeze({
+			request: preparedRequest,
+			promptByteLength: promptBytes.length,
+			resultByteLength: externalResultBytes.length,
+			...(externalOutcome.evidence === undefined ? {} : { reviewerEvidence: structuredClone(externalOutcome.evidence) }),
+		});
+		preparedResultBytes.set(externalPrepared, externalResultBytes);
+		return externalPrepared;
+	}
 
 	// The completion runs in-process through the live model registry: no
 	// child, no extension allowlist, no ambient default model. Elapsed time is
@@ -892,6 +1000,7 @@ export async function submitReviewHostRelayPreparedResult(prepared: ReviewHostRe
 export async function runReviewHostRelaySlot(
 	request: ReviewHostRelayRequest,
 	runReviewer: typeof runInProcessReviewer = runInProcessReviewer,
+	runExternalReviewerFn: ExternalReviewerRunner = runExternalReviewer,
 ): Promise<ReviewHostRelayResult> {
-	return await submitReviewHostRelayPreparedResult(await prepareReviewHostRelaySlot(request, runReviewer));
+	return await submitReviewHostRelayPreparedResult(await prepareReviewHostRelaySlot(request, runReviewer, runExternalReviewerFn));
 }

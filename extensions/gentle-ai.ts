@@ -66,7 +66,11 @@ import {
 	writeFile,
 } from "node:fs/promises";
 import { homedir } from "node:os";
-import { PROVIDER_REVIEW_ROLES, builtinAgentDirectories, discoverAgents, loadAgentsConfig, unmatchedProfileKeys } from "../lib/agents-config.ts";
+import { PROVIDER_REVIEW_ROLES, builtinAgentDirectories, discoverAgents, loadAgentsConfig, parseFrontmatter, unmatchedProfileKeys } from "../lib/agents-config.ts";
+// Fork-local external review lane (odd/tasks/review-external-lane.md): the
+// host-relay request builder resolves an external harness/model lane for a
+// review role from the routing entry plus the role's agent definition.
+import { resolveExternalReviewerLane, type ExternalReviewerLane } from "../lib/review-external-reviewer.ts";
 import { dirname, isAbsolute, join, posix, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import type {
@@ -10609,6 +10613,25 @@ function reviewHostRelayFailureReport(error: ReviewHostRelayError): Record<strin
 	};
 }
 
+// odd/tasks/review-external-lane.md S1(b): the launcher an external review
+// role's agent definition declares (`runtime: external`, `launcher: ...`),
+// resolved through the same agent discovery the subagent launchers use, with
+// the configurable agent home (GENTLE_PI_AGENT_HOME) honored. Undefined keeps
+// the fail-closed in-process behavior for that routing key; this lookup only
+// runs when the routing entry names a bare external alias.
+function externalReviewLauncherForRole(routingKey: string, cwd: string): string | undefined {
+	const entry = listDiscoverableAgents(cwd).find((agent) => agent.name === routingKey);
+	if (entry === undefined) return undefined;
+	try {
+		const data = parseFrontmatter(readFileSync(entry.filePath, "utf8")).data;
+		const runtime = typeof data.runtime === "string" ? data.runtime.trim().toLowerCase() : undefined;
+		const launcher = typeof data.launcher === "string" ? data.launcher.trim().toLowerCase() : undefined;
+		return runtime === "external" && launcher !== undefined && launcher.length > 0 ? launcher : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
 // gentle-pi#311 P2 (superseding gentle-shell#1136 / #1158): the lens's
 // completion selection comes from its entry in the agent model routing
 // config, keyed by its routing key (`review-<lens>`). There is no extension
@@ -10626,7 +10649,7 @@ function reviewHostRelayFailureReport(error: ReviewHostRelayError): Record<strin
 // gentle-shell#2163: a caller that knows where the snapshot came from passes
 // it, so the relay's refusal names the routing source and whether the entry
 // is missing or only lacks a model.
-function reviewHostRelaySelection(lens: string | undefined, config: AgentModelConfig, source?: string): { selection?: string; thinking?: string; tier?: AgentRoutingEntry["tier"]; routingKey: string; routingSource?: string; routingEntryMissing?: boolean } {
+function reviewHostRelaySelection(lens: string | undefined, config: AgentModelConfig, source?: string, resolveExternalLauncher?: (routingKey: string) => string | undefined): { selection?: string; thinking?: string; tier?: AgentRoutingEntry["tier"]; externalReviewer?: ExternalReviewerLane; routingKey: string; routingSource?: string; routingEntryMissing?: boolean } {
 	const routingKey = lens === undefined || lens.length === 0 ? "review capture" : lens.startsWith("review-") ? lens : `review-${lens}`;
 	const entry = config[routingKey];
 	let model = typeof entry === "object" && entry !== null && typeof (entry as AgentRoutingEntry).model === "string" && (entry as AgentRoutingEntry).model!.length > 0 ? (entry as AgentRoutingEntry).model : undefined;
@@ -10657,8 +10680,15 @@ function reviewHostRelaySelection(lens: string | undefined, config: AgentModelCo
 			}
 		}
 	}
+	// Fork-local external lane (odd/tasks/review-external-lane.md S1): the
+	// resolved model itself decides the lane — an explicit harness ref always
+	// goes external, a bare alias goes through the role's declared external
+	// launcher, and a provider/id (or an alias with no external launcher)
+	// stays on the in-process lane and its fail-closed refusals.
+	const externalLane = model === undefined ? undefined : resolveExternalReviewerLane(model, resolveExternalLauncher === undefined ? undefined : () => resolveExternalLauncher(routingKey));
 	return {
 		...(model === undefined ? {} : { selection: model }),
+		...(externalLane === undefined ? {} : { externalReviewer: externalLane }),
 		...(thinking === undefined ? {} : { thinking }),
 		...(entry?.tier === undefined ? {} : { tier: entry.tier }),
 		routingKey,
@@ -10844,7 +10874,7 @@ async function executeReviewHostRelayCapture(
 			// typed reviewer-config-invalid refusal below is fail-closed, never a
 			// silent per-role fallback to another account's routing.
 			const reviewerRouting = readReviewerRouting(cwd, reviewerSessionId, sessionCwd);
-			const launch = reviewHostRelaySelection(slot.routingKey ?? slot.lens, reviewerRouting.config, reviewerRouting.source);
+			const launch = reviewHostRelaySelection(slot.routingKey ?? slot.lens, reviewerRouting.config, reviewerRouting.source, (routingKey) => externalReviewLauncherForRole(routingKey, cwd));
 			return {
 				captureArgumentTokens: slot.captureArgumentTokens,
 				targetCwd: cwd,
@@ -11681,7 +11711,7 @@ async function executeReviewCaptureGroupOperationImpl(
 		captureArgumentTokens: slot.captureArgumentTokens,
 		targetCwd: cwd,
 		submission: slot.submission!,
-		...reviewHostRelaySelection(slot.lens, reviewerRouting.config, reviewerRouting.source),
+		...reviewHostRelaySelection(slot.lens, reviewerRouting.config, reviewerRouting.source, (routingKey) => externalReviewLauncherForRole(routingKey, cwd)),
 		...(modelRegistry === undefined ? {} : { reviewerRegistry: modelRegistry }),
 		...(reviewerSessionId === undefined ? {} : { reviewerSessionId }),
 		...(reviewerTransport === undefined ? {} : { reviewerTransport }),
@@ -12904,6 +12934,7 @@ export const __testing = {
 	readEffectiveModelConfig,
 	readReviewerModelConfig,
 	reviewHostRelaySelection,
+	externalReviewLauncherForRole,
 	readEffectiveModelConfigAsync,
 	followRenamedPin,
 	profilePinScopeNote,
