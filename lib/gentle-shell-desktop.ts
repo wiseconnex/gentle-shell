@@ -569,7 +569,9 @@ function installAssets(ctx: DesktopContext, paths: DesktopPaths, assets: Assets,
 			mkdirSync(staged);
 			for (const file of shippedFiles(join(assets.modsDir, mod))) {
 				mkdirSync(join(staged, file, ".."), { recursive: true });
-				cpSync(join(assets.modsDir, mod, file), join(staged, file), { dereference: true });
+				// Read the bytes (following a fork-sync symlink) so the staged mod never
+				// carries a symlink that herdr-app check rejects as outside its app dir.
+				writeFileSync(join(staged, file), readFileSync(join(assets.modsDir, mod, file)));
 			}
 		}
 		cpSync(assets.layoutFile, join(paths.stage, "layouts", `${DESKTOP_LAYOUT}.json`));
