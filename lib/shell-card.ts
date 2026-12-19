@@ -1,4 +1,5 @@
 import { truncateToWidth, visibleWidth, wrapTextWithAnsi, type Component } from "@earendil-works/pi-tui";
+import { getBranding } from "./branding.ts";
 
 // Gentle Shell cards: the shape every Gentle notice takes in the transcript
 // and above the editor. The same rounded frame as the prompt and the
@@ -91,6 +92,11 @@ export interface CardRenderOptions {
 }
 
 export const CARD_GLYPH = "✿";
+// A card without its own glyph falls back to the brand glyph (lib/branding.ts);
+// at the default branding that is CARD_GLYPH above, byte-identical output.
+function cardGlyph(card: Card): string {
+	return card.glyph ?? getBranding().glyph;
+}
 // Frame and title paint with the same role for every tone except INFO, whose
 // rounded frame stays in the theme's plain border role while its title
 // carries the accent role — the rose look every informational card (sidebar,
@@ -149,7 +155,7 @@ function rule(length: number): string {
 }
 
 function titleText(card: Card, theme: CardTheme): { styled: string; width: number } {
-	const head = `${card.glyph ?? CARD_GLYPH} ${card.title}`;
+	const head = `${cardGlyph(card)} ${card.title}`;
 	const styled = card.subtitle
 		? `${theme.fg(TITLE_ROLE[card.tone], head)} ${theme.fg(SUBTITLE_ROLE, SEPARATOR)} ${theme.fg(SUBTITLE_ROLE, card.subtitle)}`
 		: theme.fg(TITLE_ROLE[card.tone], head);
@@ -191,7 +197,7 @@ export function cardTop(card: Card, theme: CardTheme, width: number, hint?: stri
  */
 export function headingFits(card: Card, hint: string | undefined, width: number): boolean {
 	const targetWidth = Math.max(0, Math.floor(width));
-	const head = visibleWidth(`${card.glyph ?? CARD_GLYPH} ${card.title}`) + (card.subtitle ? visibleWidth(card.subtitle) + 3 : 0);
+	const head = visibleWidth(`${cardGlyph(card)} ${card.title}`) + (card.subtitle ? visibleWidth(card.subtitle) + 3 : 0);
 	return head + 5 + (hint ? visibleWidth(hint) + 2 : 0) <= targetWidth;
 }
 
@@ -276,7 +282,7 @@ export function cardTopRows(card: Card, theme: CardTheme, width: number, hint?: 
 	const [first = "", ...rest] = card.title.split("\n");
 	// Reserve the hint before wrapping, plus one rule column and enough heading
 	// space to retain identity. This policy belongs only to continuing tool tops.
-	const available = target - 6 - visibleWidth(`${card.glyph ?? CARD_GLYPH} `) - (card.subtitle ? visibleWidth(card.subtitle) + 3 : 0);
+	const available = target - 6 - visibleWidth(`${cardGlyph(card)} `) - (card.subtitle ? visibleWidth(card.subtitle) + 3 : 0);
 	const hintWidth = hint ? visibleWidth(hint) + 2 : 0;
 	const shownHint = hint && available - hintWidth >= 12 ? hint : undefined;
 	const room = Math.max(1, available - (shownHint ? hintWidth : 0));
@@ -447,7 +453,7 @@ function fitRow(text: string, width: number): string {
 function panelHeader(card: Card, theme: CardTheme, width: number, hint?: string): string {
 	const lead = theme.fg(FRAME_ROLE[card.tone], chrome.topLeft) + chrome.topLead;
 	const subtitle = card.subtitle ? `  ${theme.fg(SUBTITLE_ROLE, card.subtitle)}` : "";
-	const left = `${lead}${theme.fg(TITLE_ROLE[card.tone], `${card.glyph ?? CARD_GLYPH} ${card.title}`)}${subtitle}`;
+	const left = `${lead}${theme.fg(TITLE_ROLE[card.tone], `${cardGlyph(card)} ${card.title}`)}${subtitle}`;
 	const right = hint ? `${theme.fg(SUBTITLE_ROLE, hint)}${chrome.topRight}` : "";
 	const gap = width - visibleWidth(left) - visibleWidth(right);
 	return right && gap >= 1 ? `${left}${" ".repeat(gap)}${right}` : fitRow(left, width);

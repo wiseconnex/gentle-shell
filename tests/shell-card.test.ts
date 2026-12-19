@@ -1,11 +1,32 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import {
 	CARD_STYLE, CARD_TONE, cardAwaitingResult, cardRunningLine, cardStyle, cardTopRows, headingFits, markCardResult, panelExtraRows, panelHeaderRow, renderCard, setCardStyle,
 	type Card, type CardStyle, type CardTone,
 } from "../lib/shell-card.ts";
 import { stripAnsi } from "../lib/terminal-theme.ts";
+
+// Keep these render tests on the built-in default branding (the shipped
+// branding/ dir carries the fork's wise flow brand).
+process.env.GENTLE_SHELL_BRANDING_DIR = "/nonexistent-gentle-branding";
+
+// The fork-local branding is read per render through process.env's absolute
+// override; each case gets its own directory and restores the environment.
+function useBranding(t: TestContext, value: unknown): void {
+	const dir = mkdtempSync(join(tmpdir(), "gp-shell-card-branding-"));
+	writeFileSync(join(dir, "branding.json"), JSON.stringify(value));
+	const previous = process.env.GENTLE_SHELL_BRANDING_DIR;
+	process.env.GENTLE_SHELL_BRANDING_DIR = dir;
+	t.after(() => {
+		if (previous === undefined) delete process.env.GENTLE_SHELL_BRANDING_DIR;
+		else process.env.GENTLE_SHELL_BRANDING_DIR = previous;
+		rmSync(dir, { recursive: true, force: true });
+	});
+}
 
 // Cards are how Gentle notices look: the same rounded frame as the prompt,
 // with the title in the notice tone. They collapse to one body line when pi
@@ -47,6 +68,12 @@ test("renderCard draws the rounded frame with the title in the top rule and wrap
 	assert.ok(lines.some((line) => /^│ +│$/.test(line)), "blank body lines keep the frame");
 	assert.ok(lines.some((line) => line.includes("gentle_review")), "every paragraph is rendered when expanded");
 	assert.match(lines[lines.length - 1], /^╰─+╯$/);
+});
+
+test("a custom brand glyph becomes the default card glyph while an explicit glyph stands", (t) => {
+	useBranding(t, { glyph: "❖", name: "wise flow" });
+	assert.match(renderCard(card(), plainTheme, 48, { expanded: true }).map(stripAnsi)[0], /^╭─ ❖ Gentle AI · review preflight ─+╮$/);
+	assert.match(renderCard(card({ glyph: "✿" }), plainTheme, 48, { expanded: true }).map(stripAnsi)[0], /^╭─ ✿ Gentle AI · review preflight ─+╮$/);
 });
 
 test("renderCard collapses to the frame and the first body line with an expand hint", () => {

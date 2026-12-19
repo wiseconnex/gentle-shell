@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { visibleWidth, type TuiMouseEvent } from "@earendil-works/pi-tui";
 import { stripAnsi } from "../lib/terminal-theme.ts";
 import { createStatsLoader, type CurrentSessionStats, type SessionRecord } from "../lib/stats-collector.ts";
-import { StatsView, type StatsViewDeps } from "../lib/stats-view.ts";
+import { literaryComparison, StatsView, type StatsViewDeps } from "../lib/stats-view.ts";
 
 // The /gentle:stats panel: Overview / Models / Session tabs over the
 // collector, with range and scope toggles, q/esc close, and a clickable
@@ -14,6 +17,24 @@ const SESSIONS = fileURLToPath(new URL("./fixtures/stats/sessions", import.meta.
 const NOW = Date.parse("2026-10-01T12:00:00.000Z");
 const ROWS = 40;
 const plainTheme = { fg: (_role: string, text: string) => text };
+// Keep these render tests on the built-in default branding (the shipped
+// branding/ dir carries the fork's wise flow brand).
+process.env.GENTLE_SHELL_BRANDING_DIR = "/nonexistent-gentle-branding";
+
+// The fork-local branding is read per render through process.env's absolute
+// override; each case gets its own directory and restores the environment.
+function useBranding(t: TestContext, value: unknown): void {
+	const dir = mkdtempSync(join(tmpdir(), "gp-stats-view-branding-"));
+	writeFileSync(join(dir, "branding.json"), JSON.stringify(value));
+	const previous = process.env.GENTLE_SHELL_BRANDING_DIR;
+	process.env.GENTLE_SHELL_BRANDING_DIR = dir;
+	t.after(() => {
+		if (previous === undefined) delete process.env.GENTLE_SHELL_BRANDING_DIR;
+		else process.env.GENTLE_SHELL_BRANDING_DIR = previous;
+		rmSync(dir, { recursive: true, force: true });
+	});
+}
+
 // Zero-width role markers: one 256-color SGR per role, so widths stay honest.
 const ROLES = ["accent", "borderMuted"];
 const roleCode = (role: string) => `\x1b[38;5;${ROLES.indexOf(role) + 1}m`;
@@ -199,4 +220,11 @@ test("clickable header and footer controls switch tabs, toggle filters, and clos
 	assert.match(joined(view), /This project/);
 	click(view, width, 0, "[× Close]");
 	assert.equal(events.filter((event) => event === "close").length, 1);
+});
+
+test("a custom brand glyph leads the stats title and the Don Quixote fact", async (t) => {
+	useBranding(t, { glyph: "❖", name: "wise flow" });
+	assert.match(literaryComparison(1_000_000), /^❖ That's ~2\.0x the tokens in Don Quixote\.$/);
+	const { view } = await ready();
+	assert.match(joined(view), /❖ Stats/);
 });

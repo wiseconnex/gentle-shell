@@ -2,6 +2,7 @@ import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { stripAnsi } from "./terminal-theme.ts";
 import { CARD_STYLE, type CardStyle } from "./shell-card.ts";
 import { paintHoverable } from "./shell-hover.ts";
+import { DEFAULT_BRANDING_GLYPH, getBranding } from "./branding.ts";
 
 // Pure prompt chrome: neon keeps Pi's rule/content/rule rows in a rounded
 // frame; float retains those indices as painted status/content/padding.
@@ -83,7 +84,9 @@ export interface PromptFrameOptions {
 }
 
 // A terminal cell cannot grow, so the petal earns presence with weight and
-// the brightest rose in the theme. Working spins through four flowers.
+// the brightest rose in the theme. Working spins through four flowers; a fork
+// brand glyph (lib/branding.ts) replaces the whole animation with its own
+// static mark.
 export const PROMPT_PETAL = "✿";
 const PETAL_FRAMES = ["✿", "❀", "❁", "✾"] as const;
 export const PROMPT_HINT = "type, or / for commands";
@@ -108,6 +111,10 @@ export function petalTone(state: PromptState, tick: number): PetalTone {
 }
 
 export function petalGlyph(state: PromptState, tick: number): string {
+	// The fork's brand glyph replaces the petal (idle and every working frame);
+	// at the default branding this branch never fires and the animation above stands.
+	const { glyph } = getBranding();
+	if (glyph !== DEFAULT_BRANDING_GLYPH) return glyph;
 	if (state === PROMPT_STATE.IDLE) return PROMPT_PETAL;
 	return PETAL_FRAMES[tick % PETAL_FRAMES.length];
 }

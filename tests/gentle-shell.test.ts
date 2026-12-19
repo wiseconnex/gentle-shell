@@ -15,6 +15,10 @@ import { readFrozenInheritedProfile, resetFrozenInheritedProfilesForTesting } fr
 
 isolateProcessConfigHome();
 
+// Keep these render tests on the built-in default branding (the shipped
+// branding/ dir carries the fork's wise flow brand).
+process.env.GENTLE_SHELL_BRANDING_DIR = "/nonexistent-gentle-branding";
+
 // Fixture sessions share ids across tests; the inherited-profile freeze is
 // process state keyed by session id (gentle-shell#1064 slice 3b-ii).
 afterEach(() => resetFrozenInheritedProfilesForTesting());
@@ -38,6 +42,7 @@ import { resolveHistoryCapturePolicy, writeHistoryCapturePolicy } from "../lib/h
 import { resolveTpsSettings } from "../lib/tps-policy.ts";
 import { HERDR_TASK_SUMMARY_CHANGED, resolveHerdrTaskSummarySettings, writeHerdrTaskSummarySettings } from "../lib/herdr-task-summary-policy.ts";
 import { setBundledInstallForTesting } from "../lib/gentle-shell-bundled.ts";
+import { getBranding } from "../lib/branding.ts";
 import { readBannerConfig } from "../extensions/startup-banner.ts";
 import { listVisualProfiles, saveVisualProfile } from "../lib/visual-profiles.ts";
 import { oddPhaseRegistry } from "../lib/odd-phase.ts";
@@ -3556,6 +3561,20 @@ function scopedDoubleEscCancelConfigHome(t: { after(callback: () => void): void 
 	return configHome;
 }
 
+// The fork-local branding is read per render through process.env's absolute
+// override; the case gets its own directory and restores the environment.
+function useBranding(t: { after(callback: () => void): void }, value: unknown): void {
+	const dir = mkdtempSync(join(tmpdir(), "gp-gentle-shell-branding-"));
+	writeFileSync(join(dir, "branding.json"), JSON.stringify(value));
+	const previous = process.env.GENTLE_SHELL_BRANDING_DIR;
+	process.env.GENTLE_SHELL_BRANDING_DIR = dir;
+	t.after(() => {
+		if (previous === undefined) delete process.env.GENTLE_SHELL_BRANDING_DIR;
+		else process.env.GENTLE_SHELL_BRANDING_DIR = previous;
+		rmSync(dir, { recursive: true, force: true });
+	});
+}
+
 function findCustomizeRow(ui: FakeUi, label: string, width = 90): boolean {
 	const view = ui.overlayView!;
 	// Choices of a setting apply on ←/→, so walking to one would apply it: focus selects without applying.
@@ -4178,6 +4197,27 @@ test("customize command updates displayed settings and applies layout immediatel
 	assert.equal(resolveVisualSettings({ gentlePiConfigHome: home }).settings.statusPlacement, "hidden");
 	assert.match(ui.overlayView!.render(90).join("\n"), /Status\s+○ auto\s+○ right\s+○ bottom\s+● hidden/);
 	assert.match(ui.notices.at(-1)!, /saved and applied/);
+	ui.overlayView!.handleInput("\x1b");
+	await pending;
+});
+
+test("customize previews lead with the custom brand glyph", async (t) => {
+	useBranding(t, { glyph: "❖", name: "wise flow" });
+	const home = scopedDoubleEscCancelConfigHome(t);
+	const { pi, commands } = fakePi();
+	gentleShell(pi, { GENTLE_PI_CONFIG_HOME: home });
+	const { ctx, ui, overlayReady } = fakeContext();
+	const pending = commands.get("gentle:customize")!.handler("", ctx);
+	await overlayReady;
+	const glyph = getBranding().glyph;
+	assert.ok(findCustomizeRow(ui, "Animations: potato"), "the animation rows are present");
+	assert.ok(ui.overlayView!.render(90).some((row) => row.includes(`${glyph}  idle → working (no pulse)`)), "the potato sample paints the brand glyph");
+	assert.ok(findCustomizeRow(ui, "Animations: performance"));
+	assert.ok(ui.overlayView!.render(90).some((row) => row.includes(`${glyph}  short pulse → settle (static)`)), "the performance sample paints the brand glyph");
+	assert.ok(findCustomizeRow(ui, "Card style: neon"));
+	assert.ok(ui.overlayView!.render(90).some((row) => row.includes(`╭─ ${glyph} read ─╮`)), "the neon card preview paints the brand glyph");
+	assert.ok(findCustomizeRow(ui, "Card style: float"));
+	assert.ok(ui.overlayView!.render(90).some((row) => row.includes(`▎ ${glyph} read`)), "the float card preview paints the brand glyph");
 	ui.overlayView!.handleInput("\x1b");
 	await pending;
 });

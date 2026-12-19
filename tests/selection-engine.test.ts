@@ -8,6 +8,10 @@ import { CURSOR_MARKER, stripTerminalSequences as stripAnsi, TuiMainScreen, visi
 import { CARD_STYLE, cardStyle, setCardStyle } from "../lib/shell-card.ts";
 import { withPromptHint } from "../lib/shell-prompt.ts";
 
+// Keep these render tests on the built-in default branding (the shipped
+// branding/ dir carries the fork's wise flow brand).
+process.env.GENTLE_SHELL_BRANDING_DIR = "/nonexistent-gentle-branding";
+
 function resolveFakeCursors(rows: string[], hardware = false): string[] {
 	const host = TuiMainScreen.prototype as unknown as { resolveFakeCursors(rows: string[]): string[] };
 	return host.resolveFakeCursors.call({ showHardwareCursor: hardware }, rows);

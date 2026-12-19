@@ -20,6 +20,10 @@ import productionQuietTools, {
 	tailLines,
 } from "../extensions/quiet-tools.ts";
 
+// Keep these render tests on the built-in default branding (the shipped
+// branding/ dir carries the fork's wise flow brand).
+process.env.GENTLE_SHELL_BRANDING_DIR = "/nonexistent-gentle-branding";
+
 const passthroughTheme = {
 	bold(value: string) {
 		return value;

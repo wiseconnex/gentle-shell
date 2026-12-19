@@ -1,4 +1,5 @@
 import { Key, matchesKey, truncateToWidth, visibleWidth, type TuiMouseEvent, type TuiMouseEventResult } from "@earendil-works/pi-tui";
+import { getBranding } from "./branding.ts";
 import { renderUsagePanel, type ActiveProvider, type UsagePanelScope, type UsageSourceRegistry, type UsageStore, type UsageTheme } from "./shell-usage.ts";
 import type { GaugePaint } from "./shell-gauge.ts";
 import { paintHoverable } from "./shell-hover.ts";
@@ -25,8 +26,9 @@ export interface UsageViewDeps {
 	requestRender(): void;
 }
 
-const TITLE = "✿ Subscriptions";
-const REFRESHING = "✿ Subscriptions · refreshing…";
+// The title leads with the brand glyph (lib/branding.ts); at the default
+// branding that is the day-one petal, byte-identical output.
+const SUBTITLE = "Subscriptions";
 const FRAME_ROLE = "border";
 const TITLE_ROLE = "customMessageLabel";
 const KEY_ROLE = "accent";
@@ -108,7 +110,7 @@ export class UsageView {
 	render(width: number): string[] {
 		const theme = this.deps.theme;
 		const inner = width - 2;
-		const title = this.refreshing ? REFRESHING : TITLE;
+		const title = this.refreshing ? `${getBranding().glyph} ${SUBTITLE} · refreshing…` : `${getBranding().glyph} ${SUBTITLE}`;
 		const top = theme.fg(FRAME_ROLE, "╭─ ") + theme.fg(TITLE_ROLE, title) + theme.fg(FRAME_ROLE, ` ${rule(inner - visibleWidth(title) - 3)}╮`);
 		const body = renderUsagePanel(this.store.all(), theme, inner - 2, this.deps.now(), this.deps.active(), this.deps.registry?.(), this.deps.scope?.(), this.deps.gauge?.()).map(
 			(line) => `${theme.fg(FRAME_ROLE, "│")} ${fit(line, inner - 2)} ${theme.fg(FRAME_ROLE, "│")}`,

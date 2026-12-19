@@ -1,4 +1,5 @@
 import { truncateToWidth } from "@earendil-works/pi-tui";
+import { getBranding } from "./branding.ts";
 import { parseModelRef } from "./agents-config.ts";
 import { NAN_CHAT_MODEL_IDS } from "./nan-provider.ts";
 import { paintGauge, type GaugePaint } from "./shell-gauge.ts";
@@ -128,7 +129,8 @@ const PENDING_NOTE: Record<string, string> = {
 	[ANTHROPIC_PROVIDER]: "usage arrives with the first response",
 };
 const UNSUPPORTED_NOTE = "no subscription usage for this provider";
-const ACTIVE_MARK = "✿";
+// The active provider's mark is the brand glyph (lib/branding.ts); at the
+// default branding that is the day-one petal, byte-identical output.
 // What a targeted provider with no snapshot says after a refresh actually ran
 // and answered nothing. Generic on purpose: it names no endpoint, key, or
 // account detail, exactly like the other notes here.
@@ -594,7 +596,7 @@ export function renderUsagePanel(usages: ProviderUsage[], theme: UsageTheme, wid
 	if (rows.length === 0) return [truncateToWidth(USAGE_EMPTY_MESSAGE, width, "…")];
 	const lines: string[] = [];
 	for (const row of rows) {
-		const mark = active?.provider === row.provider ? `${theme.fg(ROLE.LIMIT, ACTIVE_MARK)} ` : "";
+		const mark = active?.provider === row.provider ? `${theme.fg(ROLE.LIMIT, getBranding().glyph)} ` : "";
 		if (!row.usage) {
 			// A settled refresh that answered nothing is a failure; a provider
 			// whose usage arrives with responses (Anthropic) or that has not

@@ -1,6 +1,7 @@
 import { Key, matchesKey, truncateToWidth, visibleWidth, type TuiMouseEvent, type TuiMouseEventResult } from "@earendil-works/pi-tui";
 import { formatElapsed } from "./agents-widget.ts";
 import { formatCost, formatTokens } from "./shell-bar.ts";
+import { getBranding } from "./branding.ts";
 import { paintHoverable } from "./shell-hover.ts";
 import { aggregateStats, daysBetween, shiftDay, STATS_RANGE, STATS_SCOPE, weekdayOf, type CurrentSessionStats, type SessionRecord, type StatsRange, type StatsScope, type StatsSummary, type TokenTotals } from "./stats-collector.ts";
 
@@ -59,7 +60,9 @@ const ROLE = {
 	ERROR: "error",
 } as const;
 
-const TITLE = "✿ Stats";
+// The overlay title leads with the brand glyph (lib/branding.ts); at the
+// default branding that is the day-one petal, byte-identical output.
+const TITLE_TEXT = "Stats";
 const CLOSE_BUTTON = "[× Close]";
 const CLOSE_BUTTON_NARROW = "[×]";
 const FOOTNOTE = "Local Pi sessions on this machine · subagent runs not included";
@@ -129,10 +132,11 @@ export function tokenBreakdown(totals: TokenTotals): string {
 }
 
 export function literaryComparison(tokens: number): string {
+	const glyph = getBranding().glyph;
 	const ratio = tokens / DON_QUIXOTE_TOKENS;
-	if (ratio >= 1) return `✿ That's ~${ratio >= 10 ? Math.round(ratio) : ratio.toFixed(1)}x the tokens in Don Quixote.`;
+	if (ratio >= 1) return `${glyph} That's ~${ratio >= 10 ? Math.round(ratio) : ratio.toFixed(1)}x the tokens in Don Quixote.`;
 	const share = ratio * 100;
-	return `✿ That's ~${share >= 10 ? Math.round(share) : share.toFixed(1)}% of the tokens in Don Quixote.`;
+	return `${glyph} That's ~${share >= 10 ? Math.round(share) : share.toFixed(1)}% of the tokens in Don Quixote.`;
 }
 
 export class StatsView {
@@ -228,10 +232,11 @@ export class StatsView {
 	private top(width: number): string {
 		const theme = this.deps.theme;
 		const close = width >= 60 ? CLOSE_BUTTON : CLOSE_BUTTON_NARROW;
-		const fill = width - 8 - visibleWidth(TITLE) - close.length;
-		if (fill < 1) return theme.fg(ROLE.FRAME, "╭─ ") + fit(theme.fg(ROLE.TITLE, TITLE), Math.max(0, width - 5)) + theme.fg(ROLE.FRAME, " ╮");
+		const title = `${getBranding().glyph} ${TITLE_TEXT}`;
+		const fill = width - 8 - visibleWidth(title) - close.length;
+		if (fill < 1) return theme.fg(ROLE.FRAME, "╭─ ") + fit(theme.fg(ROLE.TITLE, title), Math.max(0, width - 5)) + theme.fg(ROLE.FRAME, " ╮");
 		this.spans.push({ row: 0, start: width - 3 - close.length, end: width - 3, action: "close" });
-		return theme.fg(ROLE.FRAME, "╭─ ") + theme.fg(ROLE.TITLE, TITLE) + theme.fg(ROLE.FRAME, ` ${rule(fill)} `) +
+		return theme.fg(ROLE.FRAME, "╭─ ") + theme.fg(ROLE.TITLE, title) + theme.fg(ROLE.FRAME, ` ${rule(fill)} `) +
 			paintHoverable(theme, close, this.hovered === "close", ROLE.KEY) + theme.fg(ROLE.FRAME, " ─╮");
 	}
 
