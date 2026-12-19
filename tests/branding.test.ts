@@ -34,6 +34,7 @@ test("an absent branding file resolves to the exact defaults", (t) => {
 	assert.equal(branding.glyph, "✿");
 	assert.equal(branding.headerColor, "");
 	assert.equal(branding.gradient, null);
+	assert.equal(branding.logoGradient, null);
 	assert.equal(branding.mark, "");
 	assert.deepEqual(branding.logo, BUILT_IN_LOGO);
 });
@@ -100,8 +101,30 @@ test("a valid gradient is parsed, an invalid one is ignored", (t) => {
 	assert.equal(getBranding({ GENTLE_SHELL_BRANDING_DIR: brandingDir(t, { "branding.json": customConfig({}) }) }).gradient, null);
 });
 
+// Same validation as `gradient`: a valid pair is parsed, anything else is ignored.
+test("a valid logoGradient is parsed, an invalid one is ignored", (t) => {
+	const dir = brandingDir(t, { "branding.json": customConfig({ logoGradient: { from: "#b89c6b", to: "#6d5529" } }) });
+	assert.deepEqual(getBranding({ GENTLE_SHELL_BRANDING_DIR: dir }).logoGradient, { from: "#b89c6b", to: "#6d5529" });
+	for (const bad of [
+		"gold", 42, null, [],
+		{},
+		{ from: "#b89c6b" },
+		{ to: "#6d5529" },
+		{ from: "orange", to: "#6d5529" },
+		{ from: "#b89c6b", to: "#f00" },
+		{ from: "#b89c6b", to: "#6d5529ff" },
+	]) {
+		const invalid = brandingDir(t, { "branding.json": customConfig({ logoGradient: bad }) });
+		assert.equal(getBranding({ GENTLE_SHELL_BRANDING_DIR: invalid }).logoGradient, null, JSON.stringify(bad));
+	}
+	// An absent logoGradient keeps the default.
+	assert.equal(getBranding({ GENTLE_SHELL_BRANDING_DIR: brandingDir(t, { "branding.json": customConfig({}) }) }).logoGradient, null);
+});
+
 // The shipped fork-local branding ships the wise flow gradient.
 const SHIPPED_GRADIENT = { from: "#e2c187", to: "#8f6f3f" };
+// ...and a darker gradient for the startup banner's logo cells only.
+const SHIPPED_LOGO_GRADIENT = { from: "#b89c6b", to: "#6d5529" };
 
 test("the gradient wins over headerColor for the brand foreground", () => {
 	const fg = (role: string, text: string) => `<${role}>${text}</${role}>`;
@@ -143,6 +166,7 @@ test("the shipped branding directory resolves to the wise flow brand", (t) => {
 	assert.equal(branding.glyph, "❖");
 	assert.equal(branding.headerColor, "#e2c187");
 	assert.deepEqual(branding.gradient, SHIPPED_GRADIENT, "the shipped branding ships the Wise gradient");
+	assert.deepEqual(branding.logoGradient, SHIPPED_LOGO_GRADIENT, "the shipped branding ships the darker logo gradient");
 	assert.equal(branding.logo.length, BUILT_IN_LOGO.length);
 	assert.notDeepEqual(branding.logo, BUILT_IN_LOGO);
 	assert.ok(branding.mark.includes("<svg"), "the shipped mark is the Wise logo svg");
