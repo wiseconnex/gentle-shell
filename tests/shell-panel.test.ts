@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import { paintPanelSurface, PANEL_SURFACE_ROLE, panelSheetBackHit, renderPanelHeader, renderPanelRow, renderPanelSheet, renderWorkRow } from "../lib/shell-panel.ts";
 import { renderTodoSection, todoWorkSummary, type TodoState } from "../lib/shell-todo.ts";
@@ -7,6 +10,24 @@ import { renderJobsSection } from "../lib/jobs-widget.ts";
 import { JOB_GLYPH } from "../lib/background-jobs-tools.ts";
 import { stripAnsi } from "../lib/terminal-theme.ts";
 import { renderShellSidebarBar, renderShellStatusBar, renderShellStatusSections, renderShellTitleRow } from "../lib/shell-bar.ts";
+
+// Keep these render tests on the built-in default branding (the shipped
+// branding/ dir carries the fork's wise flow brand).
+process.env.GENTLE_SHELL_BRANDING_DIR = "/nonexistent-gentle-branding";
+
+// The fork-local branding is read per render through process.env's absolute
+// override; each case gets its own directory and restores the environment.
+function useBranding(t: TestContext, value: unknown): void {
+	const dir = mkdtempSync(join(tmpdir(), "gp-shell-panel-branding-"));
+	writeFileSync(join(dir, "branding.json"), JSON.stringify(value));
+	const previous = process.env.GENTLE_SHELL_BRANDING_DIR;
+	process.env.GENTLE_SHELL_BRANDING_DIR = dir;
+	t.after(() => {
+		if (previous === undefined) delete process.env.GENTLE_SHELL_BRANDING_DIR;
+		else process.env.GENTLE_SHELL_BRANDING_DIR = previous;
+		rmSync(dir, { recursive: true, force: true });
+	});
+}
 
 // The fullscreen rail draws its sections as one panel (design/shell-rework/02-proposal.html):
 // a one-row header `▾ NAME … count` and dense rows, no card chrome.
@@ -257,6 +278,12 @@ test("the panel sheet stacks the rail sections under a title row and scrolls wit
 	assert.match(stripAnsi(clipped.lines.at(-1)!), /↓ 3 more · scroll/);
 	const end = renderPanelSheet(parts as never, plain, 30, { rows: 5, scrollTop: 4 }).lines.map((line) => stripAnsi(line).trimEnd());
 	assert.deepEqual(end.slice(1), [" ▾ AGENTS", "", " ▾ CHANGES", "   clean"], "the last page shows the last rows without a more row");
+});
+
+test("the panel sheet title carries the custom brand glyph", (t) => {
+	useBranding(t, { glyph: "❖", name: "wise flow" });
+	const sheet = renderPanelSheet(new Map() as never, plain, 30, { rows: 20, scrollTop: 0 });
+	assert.match(stripAnsi(sheet.lines[0]!), /^ ❖ Panel/, "the sheet title leads with the fork's glyph");
 });
 
 test("the mobile sheet wraps and scrolls a long Integrations status", () => {

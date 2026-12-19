@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import {
 	accountIdFromToken,
@@ -25,6 +28,24 @@ import {
 	type UsageSource,
 	type UsageWindow,
 } from "../lib/shell-usage.ts";
+
+// Keep these render tests on the built-in default branding (the shipped
+// branding/ dir carries the fork's wise flow brand).
+process.env.GENTLE_SHELL_BRANDING_DIR = "/nonexistent-gentle-branding";
+
+// The fork-local branding is read per render through process.env's absolute
+// override; each case gets its own directory and restores the environment.
+function useBranding(t: TestContext, value: unknown): void {
+	const dir = mkdtempSync(join(tmpdir(), "gp-shell-usage-branding-"));
+	writeFileSync(join(dir, "branding.json"), JSON.stringify(value));
+	const previous = process.env.GENTLE_SHELL_BRANDING_DIR;
+	process.env.GENTLE_SHELL_BRANDING_DIR = dir;
+	t.after(() => {
+		if (previous === undefined) delete process.env.GENTLE_SHELL_BRANDING_DIR;
+		else process.env.GENTLE_SHELL_BRANDING_DIR = previous;
+		rmSync(dir, { recursive: true, force: true });
+	});
+}
 
 // Subscription usage: what each connected provider says about its windows.
 // Parsers are pure; the store only remembers the latest snapshot.
@@ -200,10 +221,17 @@ test("renderUsagePanel puts the active provider first and explains missing data"
 	const apiKey = renderUsagePanel([codex], plainTheme, 100, NOW, { provider: "openai" });
 	assert.match(apiKey[0], /^✿ openai · no subscription usage for this provider$/);
 	assert.match(apiKey[1], /^openai-codex · pro/);
-
 	const pending = renderUsagePanel([], plainTheme, 100, NOW, { provider: "anthropic" });
 	assert.deepEqual(pending, ["✿ anthropic · usage arrives with the first response"]);
 	assert.deepEqual(renderUsagePanel([], plainTheme, 100, NOW, { provider: "openai-codex" }), ["✿ openai-codex · no usage yet · r to fetch"]);
+});
+
+test("the active provider's mark is the custom brand glyph", (t) => {
+	useBranding(t, { glyph: "❖", name: "wise flow" });
+	const claude = parseAnthropicHeaders({ "anthropic-ratelimit-unified-5h-utilization": "0.2" }, NOW);
+	assert.ok(claude);
+	assert.match(renderUsagePanel([parseCodexUsage(CODEX_PAYLOAD, NOW), claude], plainTheme, 100, NOW, { provider: "anthropic" })[0], /^❖ anthropic · updated just now$/);
+	assert.doesNotMatch(renderUsagePanel([parseCodexUsage(CODEX_PAYLOAD, NOW), claude], plainTheme, 100, NOW, { provider: "anthropic" }).find((line) => line.startsWith("openai-codex")) ?? "", /^❖/, "only the active provider carries the mark");
 });
 
 // NaN Cloud quota: per-model allowances for the billing period, plus the

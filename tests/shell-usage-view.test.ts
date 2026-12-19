@@ -1,9 +1,30 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { visibleWidth, type TuiMouseEvent } from "@earendil-works/pi-tui";
 import { stripAnsi } from "../lib/terminal-theme.ts";
 import { parseCodexUsage, UsageStore } from "../lib/shell-usage.ts";
 import { UsageView } from "../lib/shell-usage-view.ts";
+
+// Keep these render tests on the built-in default branding (the shipped
+// branding/ dir carries the fork's wise flow brand).
+process.env.GENTLE_SHELL_BRANDING_DIR = "/nonexistent-gentle-branding";
+
+// The fork-local branding is read per render through process.env's absolute
+// override; each case gets its own directory and restores the environment.
+function useBranding(t: TestContext, value: unknown): void {
+	const dir = mkdtempSync(join(tmpdir(), "gp-shell-usage-view-branding-"));
+	writeFileSync(join(dir, "branding.json"), JSON.stringify(value));
+	const previous = process.env.GENTLE_SHELL_BRANDING_DIR;
+	process.env.GENTLE_SHELL_BRANDING_DIR = dir;
+	t.after(() => {
+		if (previous === undefined) delete process.env.GENTLE_SHELL_BRANDING_DIR;
+		else process.env.GENTLE_SHELL_BRANDING_DIR = previous;
+		rmSync(dir, { recursive: true, force: true });
+	});
+}
 
 // The subscriptions overlay: one framed panel listing every provider the
 // store knows, with r to refetch and esc to close.
@@ -36,6 +57,15 @@ test("UsageView frames the panel, keeps every line at width, and shows the empty
 	assert.match(plain[1], /^│ openai-codex · pro · updated just now +│$/);
 	assert.match(plain[2], /^│ {3}codex week +[▰▱]{16} +40% · resets in 2h 0m +│$/);
 	assert.match(plain[3], /r refresh .* esc close/);
+});
+
+test("the subscriptions title carries the custom brand glyph, refreshing included", (t) => {
+	useBranding(t, { glyph: "❖", name: "wise flow" });
+	const store = new UsageStore();
+	const view = new UsageView(store, { theme: plainTheme, now: () => NOW, active: () => undefined, onRefresh: async () => {}, onClose: () => {}, requestRender: () => {} });
+	assert.match(view.render(90).map(stripAnsi)[0], /^╭─ ❖ Subscriptions ─+╮$/);
+	view.refresh();
+	assert.match(view.render(90).map(stripAnsi)[0], /^╭─ ❖ Subscriptions · refreshing… ─+╮$/);
 });
 
 test("UsageView refetches on r and closes on escape or q", async () => {

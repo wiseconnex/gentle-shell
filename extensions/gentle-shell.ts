@@ -28,6 +28,7 @@ import { windowsProcessTreeKiller, type ProcessTreeKiller } from "../lib/native-
 import { SessionWorktreeRegistry, resolveSessionWorktree, worktreeGitEnvironment, type WorktreeResolver, type WorktreeIdentity } from "../lib/session-worktree-registry.ts";
 import { CARD_STYLE, CARD_TONE, cardStyle, panelHeaderRow, renderCard, setCardStyle, type Card, type CardTheme } from "../lib/shell-card.ts";
 import { resolveCardStyle, writeCardStyle } from "../lib/card-style-policy.ts";
+import { getBranding } from "../lib/branding.ts";
 import { CARD_CONTENT, resolveCardContent, setCardContent, writeCardContent } from "../lib/card-content-policy.ts";
 import { CommandPalette, commandsKey, type CommandPaletteResult } from "../lib/command-palette.ts";
 import { buildCommandPaletteGroups } from "../lib/command-palette-catalog.ts";
@@ -3357,7 +3358,7 @@ export default function gentleShell(pi: ExtensionAPI, env: NodeJS.ProcessEnv = p
 					animationPolicy = resolveAnimationPolicy(animationOptions).policy;
 					prompt?.setAnimationPolicy(animationPolicy);
 				},
-				() => ({ title: `${policy} · static animation sample`, sample: policy === "potato" ? "✿  idle → working (no pulse)" : policy === "performance" ? "✿  short pulse → settle (static)" : "✿  gentle wave → settle (static)" }),
+				() => ({ title: `${policy} · static animation sample`, sample: policy === "potato" ? `${getBranding().glyph}  idle → working (no pulse)` : policy === "performance" ? `${getBranding().glyph}  short pulse → settle (static)` : `${getBranding().glyph}  gentle wave → settle (static)` }),
 				{ setting: "Animations", value: policy, current: () => resolveAnimationPolicy(animationOptions).policy === policy, hint: "Prompt and startup motion; potato turns it off" },
 			);
 			category = "Banner";
@@ -3633,7 +3634,7 @@ export default function gentleShell(pi: ExtensionAPI, env: NodeJS.ProcessEnv = p
 				layoutChoice("Surface", value, () => visual().surface === value, "Chrome background: transparent (default) lets the terminal background show through; tinted paints the rail, header rows and panel"));
 			category = "Cards";
 			// One live style for conversation cards, panels, header/footer and prompt.
-			const cardStylePreview = { [CARD_STYLE.NEON]: "╭─ ✿ read ─╮  outlined chrome + prompt", [CARD_STYLE.FLOAT]: "▎ ✿ read  painted chrome + prompt" };
+			const cardStylePreview = { [CARD_STYLE.NEON]: `╭─ ${getBranding().glyph} read ─╮  outlined chrome + prompt`, [CARD_STYLE.FLOAT]: `▎ ${getBranding().glyph} read  painted chrome + prompt` };
 			for (const style of Object.values(CARD_STYLE)) add(
 				() => {
 					const current = resolveCardStyle(home);

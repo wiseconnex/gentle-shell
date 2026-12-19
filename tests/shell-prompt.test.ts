@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import { stripAnsi } from "../lib/terminal-theme.ts";
 import {
@@ -15,6 +18,24 @@ import {
 	withPromptHint,
 	type PromptFrameOptions,
 } from "../lib/shell-prompt.ts";
+
+// Keep these render tests on the built-in default branding (the shipped
+// branding/ dir carries the fork's wise flow brand).
+process.env.GENTLE_SHELL_BRANDING_DIR = "/nonexistent-gentle-branding";
+
+// The fork-local branding is read per render through process.env's absolute
+// override; each case gets its own directory and restores the environment.
+function useBranding(t: TestContext, value: unknown): void {
+	const dir = mkdtempSync(join(tmpdir(), "gp-shell-prompt-branding-"));
+	writeFileSync(join(dir, "branding.json"), JSON.stringify(value));
+	const previous = process.env.GENTLE_SHELL_BRANDING_DIR;
+	process.env.GENTLE_SHELL_BRANDING_DIR = dir;
+	t.after(() => {
+		if (previous === undefined) delete process.env.GENTLE_SHELL_BRANDING_DIR;
+		else process.env.GENTLE_SHELL_BRANDING_DIR = previous;
+		rmSync(dir, { recursive: true, force: true });
+	});
+}
 
 // The scanner phase must come from elapsed working time (one step per pulse
 // window), never from render count: streaming repaints arrive in bursts and
@@ -150,6 +171,13 @@ test("petalGlyph spins through the flowers while working and rests otherwise", (
 	assert.equal(petalGlyph(PROMPT_STATE.IDLE, 3), "✿");
 	assert.deepEqual([0, 1, 2, 3, 4].map((tick) => petalGlyph(PROMPT_STATE.WORKING, tick)), ["✿", "❀", "❁", "✾", "✿"]);
 	assert.equal(petalGlyph(PROMPT_STATE.QUEUED, 1), "❀");
+});
+
+test("a custom brand glyph replaces the whole petal animation with one static mark", (t) => {
+	useBranding(t, { glyph: "❖", name: "wise flow" });
+	assert.equal(petalGlyph(PROMPT_STATE.IDLE, 3), "❖");
+	assert.deepEqual([0, 1, 2, 3, 4].map((tick) => petalGlyph(PROMPT_STATE.WORKING, tick)), ["❖", "❖", "❖", "❖", "❖"]);
+	assert.equal(petalGlyph(PROMPT_STATE.QUEUED, 1), "❖");
 });
 
 test("framePromptLines scans the working word while preserving the frame and queued state", () => {
