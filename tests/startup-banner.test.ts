@@ -11,6 +11,10 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import { stripAnsi } from "../lib/terminal-theme.ts";
 
+// Keep these render tests on the built-in default branding (the shipped
+// branding/ dir carries the fork's Wise Code brand).
+process.env.GENTLE_SHELL_BRANDING_DIR = "/nonexistent-gentle-branding";
+
 // The banner reads process.env directly; a suite launched from a delegated
 // child must still exercise the parent paths (gentle-shell#1690).
 delete process.env.GENTLE_PI_AGENTS_CHILD;

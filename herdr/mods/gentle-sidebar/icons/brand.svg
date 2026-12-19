@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
+<svg width="100%" height="100%" viewBox="0 0 1300 1300" version="1.1" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" xml:space="preserve" xmlns:serif="http://www.serif.com/" style="fill-rule:evenodd;clip-rule:evenodd;stroke-linejoin:round;stroke-miterlimit:2;">
+    <g id="logo" transform="matrix(5.891595,0,0,5.891595,6.184395,6.523408)">
+        <g>
+            <g transform="matrix(1,0,0,1,0,-1.485452)">
+                <path d="M219.393,87.514C196.646,111.657 160.144,116.292 131.661,91.756C103.419,65.089 107.108,22.45 132.561,0.666L156.733,24.896C144.23,35.704 141.705,52.765 154.261,65.846C167.016,77.719 184.377,75.548 195.037,63.266L219.393,87.514Z" style="fill:url(#_Radial1);"/>
+            </g>
+            <g transform="matrix(0,1,-1,0,220.058812,0.065445)">
+                <path d="M219.393,87.514C196.646,111.657 160.144,116.292 131.661,91.756C103.419,65.089 107.108,22.45 132.561,0.666L156.733,24.896C144.23,35.704 141.705,52.765 154.261,65.846C167.016,77.719 184.377,75.548 195.037,63.266L219.393,87.514Z" style="fill:url(#_Radial2);"/>
+            </g>
+            <g transform="matrix(-1,-0,0,-1,218.553928,219.924296)">
+                <path d="M219.393,87.514C196.646,111.657 160.144,116.292 131.661,91.756C103.419,65.089 107.108,22.45 132.561,0.666L156.733,24.896C144.23,35.704 141.705,52.765 154.261,65.846C167.016,77.719 184.377,75.548 195.037,63.266L219.393,87.514Z" style="fill:url(#_Radial3);"/>
+            </g>
+            <g transform="matrix(0,-1,1,0,-1.504884,218.373399)">
+                <path d="M219.393,87.514C196.646,111.657 160.144,116.292 131.661,91.756C103.419,65.089 107.108,22.45 132.561,0.666L156.733,24.896C144.23,35.704 141.705,52.765 154.261,65.846C167.016,77.719 184.377,75.548 195.037,63.266L219.393,87.514Z" style="fill:url(#_Radial4);"/>
+            </g>
+        </g>
+        <g transform="matrix(0.211801,0,0,0.211801,-13.143863,-29.933663)">
+            <circle cx="578" cy="657" r="76" style="fill:rgb(220,187,131);"/>
+        </g>
+    </g>
+    <defs>
+        <radialGradient id="_Radial1" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="matrix(44.991213,-42.591681,42.591681,44.991213,129.374731,87.068737)"><stop offset="0" style="stop-color:rgb(226,193,135);stop-opacity:1"/><stop offset="1" style="stop-color:rgb(184,156,107);stop-opacity:1"/></radialGradient>
+        <radialGradient id="_Radial2" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="matrix(44.991213,-42.591681,42.591681,44.991213,129.374731,87.068737)"><stop offset="0" style="stop-color:rgb(226,193,135);stop-opacity:1"/><stop offset="1" style="stop-color:rgb(184,156,107);stop-opacity:1"/></radialGradient>
+        <radialGradient id="_Radial3" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="matrix(44.991213,-42.591681,42.591681,44.991213,129.374731,87.068737)"><stop offset="0" style="stop-color:rgb(226,193,135);stop-opacity:1"/><stop offset="1" style="stop-color:rgb(184,156,107);stop-opacity:1"/></radialGradient>
+        <radialGradient id="_Radial4" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="matrix(44.991213,-42.591681,42.591681,44.991213,129.374731,87.068737)"><stop offset="0" style="stop-color:rgb(226,193,135);stop-opacity:1"/><stop offset="1" style="stop-color:rgb(184,156,107);stop-opacity:1"/></radialGradient>
+    </defs>
+</svg>

@@ -9,6 +9,10 @@ import { chromeSurface, setChromeSurface } from "../lib/shell-panel.ts";
 import { renderTodoCard, type TodoState } from "../lib/shell-todo.ts";
 import { CARD_STYLE, cardStyle, setCardStyle } from "../lib/shell-card.ts";
 
+// Keep these render tests on the built-in default branding (the shipped
+// branding/ dir carries the fork's Wise Code brand).
+process.env.GENTLE_SHELL_BRANDING_DIR = "/nonexistent-gentle-branding";
+
 const NODE = Symbol.for("@earendil-works/pi-tui/layout-node");
 const theme = { fg: (_color: string, text: string) => text, bold: (text: string) => text };
 function fixture(mode = "fullscreen", columns = 140) {

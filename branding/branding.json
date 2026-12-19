@@ -1,9 +1,9 @@
 {
-  "name": "Gentle Shell",
-  "glyph": "✿",
-  "headerColor": "",
+  "name": "Wise Code",
+  "glyph": "❖",
+  "headerColor": "#e2c187",
   "logo": {
     "asciiFile": "assets/logo-ascii.txt",
-    "mark": ""
+    "mark": "assets/icon.svg"
   }
 }

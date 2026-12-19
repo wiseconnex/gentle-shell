@@ -71,15 +71,24 @@ test("the built-in logo rows are pinned to the startup-banner constant and the s
 	const asset = readFileSync(new URL("../branding/assets/logo-ascii.txt", import.meta.url), "utf8").replace(/\r\n?/g, "\n").split("\n");
 	while (asset.length > 0 && asset[asset.length - 1] === "") asset.pop();
 	assert.deepEqual([...BUILT_IN_LOGO], textLogo, "lib/branding.ts embeds TEXT_LOGO verbatim");
-	assert.deepEqual(asset, textLogo, "branding/assets/logo-ascii.txt ships TEXT_LOGO verbatim");
+	// The fork ships its own Wise Code logo now: the asset must still honor the
+	// built-in geometry contract (same row count, no wider than the built-in).
+	assert.equal(asset.length, textLogo.length, "shipped logo keeps the 11-row contract");
+	assert.ok(asset.every((row) => row.length <= Math.max(...textLogo.map((r) => r.length))), "shipped logo fits the built-in width");
+	assert.notDeepEqual(asset, textLogo, "the fork ships a custom logo, not the built-in one");
 });
 
-test("the shipped branding directory resolves to the defaults", (t) => {
-	// The repo's branding/ ships the day-one values; without the env override the
-	// loader resolves it module-relatively and reads them.
+test("the shipped branding directory resolves to the Wise Code brand", (t) => {
+	// The repo's branding/ ships the fork's brand (Wise Code); without the env
+	// override the loader resolves it module-relatively and reads it.
 	const branding = getBranding({});
-	assert.deepEqual(branding, DEFAULT_BRANDING);
-	assert.deepEqual(branding.logo, BUILT_IN_LOGO);
+	assert.equal(branding.name, "Wise Code");
+	assert.equal(branding.glyph, "❖");
+	assert.equal(branding.headerColor, "#e2c187");
+	assert.equal(branding.logo.length, BUILT_IN_LOGO.length);
+	assert.notDeepEqual(branding.logo, BUILT_IN_LOGO);
+	assert.ok(branding.mark.includes("<svg"), "the shipped mark is the Wise logo svg");
+	assert.notEqual(branding.name, DEFAULT_BRANDING.name);
 });
 
 test("a custom asciiFile within the row-count and width contract replaces the logo", (t) => {
@@ -160,7 +169,8 @@ test("an absolute GENTLE_SHELL_BRANDING_DIR wins over the shipped defaults; a re
 	// A relative override would depend on the cwd, so it is ignored and the
 	// shipped fork-local defaults resolve.
 	const relativeIgnored = getBranding({ GENTLE_SHELL_BRANDING_DIR: "branding" });
-	assert.deepEqual(relativeIgnored, DEFAULT_BRANDING);
+	assert.deepEqual(relativeIgnored, getBranding({}), "a relative override falls back to the shipped branding");
+	assert.deepEqual(DEFAULT_BRANDING, getBranding({ GENTLE_SHELL_BRANDING_DIR: "/nonexistent-gentle-branding" }));
 });
 
 test("the brand labels keep today's byte-identical strings at the defaults", () => {

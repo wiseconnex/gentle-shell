@@ -7,6 +7,10 @@ import { visibleWidth } from "@earendil-works/pi-tui";
 import { renderSidebarBanner } from "../lib/shell-sidebar-banner.ts";
 import { stripAnsi } from "../lib/terminal-theme.ts";
 
+// Keep these render tests on the built-in default branding (the shipped
+// branding/ dir carries the fork's Wise Code brand).
+process.env.GENTLE_SHELL_BRANDING_DIR = "/nonexistent-gentle-branding";
+
 const plain = { fg: (_role: string, text: string) => text, bold: (text: string) => text };
 test("sidebar heading is only the centered literal product label", () => {
 	const label = "✿ Gentle Shell ✿";
