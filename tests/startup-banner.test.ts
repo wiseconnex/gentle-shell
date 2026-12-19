@@ -12,7 +12,7 @@ import { visibleWidth } from "@earendil-works/pi-tui";
 import { stripAnsi } from "../lib/terminal-theme.ts";
 
 // Keep these render tests on the built-in default branding (the shipped
-// branding/ dir carries the fork's Wise Code brand).
+// branding/ dir carries the fork's wise flow brand).
 process.env.GENTLE_SHELL_BRANDING_DIR = "/nonexistent-gentle-branding";
 
 // The banner reads process.env directly; a suite launched from a delegated

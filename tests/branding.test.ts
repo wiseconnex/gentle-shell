@@ -73,7 +73,7 @@ test("the built-in logo rows are pinned to the startup-banner constant and the s
 	const asset = readFileSync(new URL("../branding/assets/logo-ascii.txt", import.meta.url), "utf8").replace(/\r\n?/g, "\n").split("\n");
 	while (asset.length > 0 && asset[asset.length - 1] === "") asset.pop();
 	assert.deepEqual([...BUILT_IN_LOGO], textLogo, "lib/branding.ts embeds TEXT_LOGO verbatim");
-	// The fork ships its own Wise Code logo now: the asset must still honor the
+	// The fork ships its own wise flow logo now: the asset must still honor the
 	// built-in geometry contract (same row count, no wider than the built-in).
 	assert.equal(asset.length, textLogo.length, "shipped logo keeps the 11-row contract");
 	assert.ok(asset.every((row) => row.length <= Math.max(...textLogo.map((r) => r.length))), "shipped logo fits the built-in width");
@@ -100,7 +100,7 @@ test("a valid gradient is parsed, an invalid one is ignored", (t) => {
 	assert.equal(getBranding({ GENTLE_SHELL_BRANDING_DIR: brandingDir(t, { "branding.json": customConfig({}) }) }).gradient, null);
 });
 
-// The shipped fork-local branding ships the Wise Code gradient.
+// The shipped fork-local branding ships the wise flow gradient.
 const SHIPPED_GRADIENT = { from: "#e2c187", to: "#8f6f3f" };
 
 test("the gradient wins over headerColor for the brand foreground", () => {
@@ -135,11 +135,11 @@ test("paintGradientAt interpolates a single position with clamping", () => {
 	assert.equal(paintGradientAt("#000000", "#ffffff", -1, "x"), paintGradientAt("#000000", "#ffffff", 0, "x"), "t clamps to 0");
 });
 
-test("the shipped branding directory resolves to the Wise Code brand", (t) => {
-	// The repo's branding/ ships the fork's brand (Wise Code); without the env
+test("the shipped branding directory resolves to the wise flow brand", (t) => {
+	// The repo's branding/ ships the fork's brand (wise flow); without the env
 	// override the loader resolves it module-relatively and reads it.
 	const branding = getBranding({});
-	assert.equal(branding.name, "Wise Code");
+	assert.equal(branding.name, "wise flow");
 	assert.equal(branding.glyph, "❖");
 	assert.equal(branding.headerColor, "#e2c187");
 	assert.deepEqual(branding.gradient, SHIPPED_GRADIENT, "the shipped branding ships the Wise gradient");

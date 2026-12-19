@@ -9,7 +9,7 @@ import { paintGradient } from "../lib/branding.ts";
 import { stripAnsi } from "../lib/terminal-theme.ts";
 
 // Keep these render tests on the built-in default branding (the shipped
-// branding/ dir carries the fork's Wise Code brand).
+// branding/ dir carries the fork's wise flow brand).
 process.env.GENTLE_SHELL_BRANDING_DIR = "/nonexistent-gentle-branding";
 
 const plain = { fg: (_role: string, text: string) => text, bold: (text: string) => text };

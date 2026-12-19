@@ -33,7 +33,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 // Keep these render tests on the built-in default branding (the shipped
-// branding/ dir carries the fork's Wise Code brand).
+// branding/ dir carries the fork's wise flow brand).
 process.env.GENTLE_SHELL_BRANDING_DIR = "/nonexistent-gentle-branding";
 
 // The fork-local branding is read per render through process.env's absolute

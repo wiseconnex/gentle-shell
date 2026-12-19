@@ -12,4 +12,4 @@
 //                app-root path of the fork's mark svg. gpui-kit's svg() only
 //                resolves app-root paths, so the fork's mark file must live at
 //                mods/gentle-sidebar/icons/brand.svg (it installs with the mod).
-export const BRANDING = { name: "Wise Code", headerColor: "#e2c187", markSvg: "mods/gentle-sidebar/icons/brand.svg" };
+export const BRANDING = { name: "wise flow", headerColor: "#e2c187", markSvg: "mods/gentle-sidebar/icons/brand.svg" };
