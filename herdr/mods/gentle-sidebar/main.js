@@ -27,6 +27,7 @@ import { layout, props, run, window } from "herdr";
 import { tokens, eyebrow, bar, until, windowLabel } from "./tokens.js";
 import { FeedSource } from "./snapshot.js";
 import { sendAction, errorText } from "./actions.js";
+import { BRANDING } from "./branding.generated.js";
 
 const ICON = (name) => `mods/gentle-sidebar/icons/${name}.svg`;
 // .sb-foot: padding 10 / 12, gap 7; the eyebrow (15.4px + 1px of leading) and 17.25px rows.
@@ -71,9 +72,16 @@ export default class GentleSidebar extends View {
     const w = window();
     // .brand padding 0 14px 0 78px: the macOS traffic lights sit in the first 78px.
     const lights = w?.platform === "macos" && !w?.fullscreen;
+    // Fork-local branding (branding.generated.js): the mark's accent and the
+    // name come from it; unset headerColor keeps the theme accent, and an
+    // unset markSvg keeps the shipped icons/mark.svg.
+    const accent = BRANDING.headerColor || c.accent;
+    const mark = BRANDING.markSvg
+      ? svg(BRANDING.markSvg).size(26).flex_none().text_color(accent)
+      : svg(ICON("mark")).size(26).flex_none().text_color(accent);
     return h_flex().id("brand").size_full().bg(c.chrome).font_family(c.sans).items_center().gap(10).pr(14).pl(lights ? 78 : 14)
-      .child(svg(ICON("mark")).size(26).flex_none().text_color(c.accent))
-      .child(div().font_weight(700).text_size(13).line_height("19.5px").text_color(c.text).child("Gentle Shell"));
+      .child(mark)
+      .child(div().font_weight(700).text_size(13).line_height("19.5px").text_color(c.text).child(BRANDING.name));
   }
 
   // The panel's `r`: the session's usage owner refetches (the snapshot follows).

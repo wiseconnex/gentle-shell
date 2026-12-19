@@ -1,0 +1,9 @@
+{
+  "name": "Gentle Shell",
+  "glyph": "✿",
+  "headerColor": "",
+  "logo": {
+    "asciiFile": "assets/logo-ascii.txt",
+    "mark": ""
+  }
+}

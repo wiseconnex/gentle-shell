@@ -27,6 +27,23 @@ import {
 import { REVIEW_SCOPE_UNAVAILABLE } from "../lib/review-sidebar-state.ts";
 import { stripAnsi } from "../lib/terminal-theme.ts";
 import { CARD_STYLE, cardStyle, setCardStyle, type CardStyle } from "../lib/shell-card.ts";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+// The fork-local branding is read per render through process.env's absolute
+// override; each case gets its own directory and restores the environment.
+function useBranding(t: TestContext, value: unknown): void {
+	const dir = mkdtempSync(join(tmpdir(), "gp-shell-bar-branding-"));
+	writeFileSync(join(dir, "branding.json"), JSON.stringify(value));
+	const previous = process.env.GENTLE_SHELL_BRANDING_DIR;
+	process.env.GENTLE_SHELL_BRANDING_DIR = dir;
+	t.after(() => {
+		if (previous === undefined) delete process.env.GENTLE_SHELL_BRANDING_DIR;
+		else process.env.GENTLE_SHELL_BRANDING_DIR = previous;
+		rmSync(dir, { recursive: true, force: true });
+	});
+}
 
 // The Gentle Shell bar replaces pi's three-line footer with one line of
 // segments. Rendering is pure so it can be verified without a TUI.
@@ -237,6 +254,29 @@ test("renderShellBar colors the brand, model, effort, and gauge by role", () => 
 	assert.match(line, /<syntaxFunction>medium<\/syntaxFunction>/);
 	assert.match(line, /<accent>▰▰▰▰<\/accent><border>▱▱▱▱<\/border>/);
 	assert.match(line, /<dim>⟡<\/dim>/);
+});
+
+test("branding keeps the bar's theme role when the fork headerColor is unset", (t) => {
+	useBranding(t, { name: "Acme Shell", glyph: "◆" });
+	const [line] = renderShellBar(model(), taggedTheme, 400);
+	assert.match(line, /<accent>◆ Acme Shell<\/accent>/);
+	assert.doesNotMatch(line, /\x1b\[38;2/);
+});
+
+test("branding overrides the bar's name and paints only the brand section with the fork header color", (t) => {
+	useBranding(t, { name: "Acme Shell", headerColor: "#ff8800" });
+	// The brand segment alone carries the raw truecolor foreground.
+	const [line] = renderShellBar(model(), taggedTheme, 400);
+	assert.match(line, /\x1b\[38;2;255;136;0m✿ Acme Shell\x1b\[39m/);
+	assert.doesNotMatch(line, /<accent>✿ Acme Shell/);
+	// The theme still paints everything else by its role.
+	assert.match(line, /<text>gpt-5\.5<\/text>/);
+	assert.match(line, /<accent>▰▰▰▰<\/accent>/);
+	// The header-row brand and the title-row identity glyph follow the fork color.
+	const { text } = renderShellHeaderBar(buildShellHeaderModel(model()), taggedTheme, 120);
+	assert.match(text, /\x1b\[38;2;255;136;0m✿ Acme Shell\x1b\[39m/);
+	const title = renderShellTitleRow(model(), plainTheme, 240);
+	assert.match(title, /\x1b\[38;2;255;136;0m✿\x1b\[39m gentle-pi/);
 });
 
 test("renderShellBar shows the branch as dirty-neutral and omits it outside git", () => {
