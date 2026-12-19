@@ -315,6 +315,86 @@ for (const showRose of [false, true]) for (const showTextLogo of [false, true]) 
 	});
 }
 
+// The fork-local branding (GENTLE_SHELL_BRANDING_DIR) supplies the rendered
+// logo rows and the narrow fallback name when valid, else the built-in ones.
+test("startup banner renders the fork-local branding logo and name", async (t) => {
+	const brandingDir = join(tmpdir(), "gp-banner-branding-dir");
+	mkdirSync(join(brandingDir, "assets"), { recursive: true });
+	// Same row count (11), under the built-in maximum width (padded to 20 so the
+	// narrow fallback kicks in below width 22), with a token the built-in logo
+	// does not contain.
+	const customLogo = [
+		"AAACCCCEEE         ",
+		"AACCC   CCC        ",
+		"ACC C   CC         ",
+		"AC  C   C          ",
+		"AC  CCCCCC         ",
+		"AC  C   C          ",
+		"ACC C   CC         ",
+		"AACCC   CCC        ",
+		"   EEE             ",
+		"   EEEE            ",
+		"   EEEEE           ",
+	];
+	writeFileSync(join(brandingDir, "assets", "logo-ascii.txt"), customLogo.join("\n") + "\n");
+	writeFileSync(join(brandingDir, "branding.json"), JSON.stringify({ name: "Acme Shell", glyph: "◆", headerColor: "", logo: { asciiFile: "assets/logo-ascii.txt", mark: "" } }));
+	const previousBrandingDir = process.env.GENTLE_SHELL_BRANDING_DIR;
+	process.env.GENTLE_SHELL_BRANDING_DIR = brandingDir;
+	// Potato keeps the artwork static and complete at the first render, so the
+	// assertions do not depend on the animation tick.
+	const configHome = mkdtempSync(join(tmpdir(), "gp-banner-branding-home-"));
+	writeFileSync(join(configHome, "animations.json"), JSON.stringify({ schema: "gentle-pi.animations/v1", policy: "potato" }));
+	const previousHome = process.env.GENTLE_PI_CONFIG_HOME;
+	process.env.GENTLE_PI_CONFIG_HOME = configHome;
+	t.after(() => {
+		if (previousBrandingDir === undefined) delete process.env.GENTLE_SHELL_BRANDING_DIR;
+		else process.env.GENTLE_SHELL_BRANDING_DIR = previousBrandingDir;
+		if (previousHome === undefined) delete process.env.GENTLE_PI_CONFIG_HOME;
+		else process.env.GENTLE_PI_CONFIG_HOME = previousHome;
+		rmSync(brandingDir, { recursive: true, force: true });
+		rmSync(configHome, { recursive: true, force: true });
+	});
+	t.mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"] });
+	t.mock.method(fs, "readFile", async () => JSON.stringify({ showRose: false, showTextLogo: true, color: "pink" }));
+	t.mock.method(fs, "readdir", async () => [] as any);
+	syncBuiltinESMExports();
+	t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+	const argv = process.argv;
+	process.argv = ["node"];
+	t.after(() => { process.argv = argv; });
+	for (const [key, value] of [["rows", 40], ["columns", 160]] as const) {
+		const descriptor = Object.getOwnPropertyDescriptor(process.stdout, key);
+		Object.defineProperty(process.stdout, key, { configurable: true, writable: true, value });
+		t.after(() => descriptor ? Object.defineProperty(process.stdout, key, descriptor) : Reflect.deleteProperty(process.stdout, key));
+	}
+	let start: Function;
+	let shutdown: Function;
+	let header: { render(width: number): string[]; dispose(): void };
+	const { default: coldStartup } = await import(new URL("../extensions/startup-banner.ts?branding-logo", import.meta.url).href) as typeof import("../extensions/startup-banner.ts");
+	coldStartup({ on: (name: string, fn: Function) => {
+		if (name === "session_start") start = fn;
+		if (name === "session_shutdown") shutdown = fn;
+	}, registerCommand() {}, getCommands: () => [], getAllTools: () => [] } as unknown as ExtensionAPI);
+	await start!({}, { hasUI: true, cwd: "/fixture", ui: { setHeader: (factory: Function) => {
+		header = factory({ requestRender() {} }, { fg: (_role: string, text: string) => text });
+	} } });
+	t.mock.timers.tick(200);
+	for (let i = 0; i < 5; i++) await Promise.resolve();
+	try {
+		const wide = stripAnsi(header!.render(160).join("\n"));
+		assert.match(wide, /AAACCCCEEE/, "the custom logo rows are rendered");
+		assert.doesNotMatch(wide, /▒/, "the built-in logo and its shadow stay out");
+		assert.doesNotMatch(wide, /[\u2800-\u28ff]/, "the rose stays off");
+		// Below the logo's minimum width (20 + 2) the fallback carries the
+		// branding name and glyph.
+		const narrow = stripAnsi(header!.render(16).join("\n"));
+		assert.match(narrow, /◆ Acme Shell ◆/);
+	} finally {
+		header!.dispose();
+		shutdown!();
+	}
+});
+
 test("startup banner counts MCP servers from the active Pi agent dir", async (t) => {
 	const agentDir = join(tmpdir(), "gp-banner-agent-dir");
 	const previousAgentDir = process.env.PI_CODING_AGENT_DIR;

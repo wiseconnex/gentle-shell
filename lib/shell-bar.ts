@@ -11,6 +11,7 @@ import type { VisualSettings } from "./visual-customization-policy.ts";
 import { renderChangesWidget, type ChangesModel } from "./shell-changes.ts";
 import type { RunningJobDisplay } from "./jobs-sidebar-state.ts";
 import { JOB_GLYPH } from "./background-jobs-tools.ts";
+import { brandForeground, getBranding, headerBrand, shellBarBrand, type Branding } from "./branding.ts";
 
 type Presentation = Pick<VisualSettings, "density" | "visibility">;
 type HeaderPresentation = Presentation & Partial<Pick<VisualSettings, "headerPlacement" | "statusPlacement">>;
@@ -121,6 +122,12 @@ const ROLE = {
 } as const;
 
 export const SHELL_BAR_BRAND = "✿ gentle shell";
+// The rendered brand comes from the fork-local branding (lib/branding.ts): at
+// the defaults it is byte-identical to SHELL_BAR_BRAND above. The brand's
+// foreground is the fork's headerColor when set, else ROLE.BRAND — only the
+// brand section, never the theme's other roles.
+const brandPaint = (theme: ShellBarTheme, branding: Branding, text: string): string =>
+	brandForeground(branding, ROLE.BRAND, text, (color, painted) => theme.fg(color, painted));
 export const SHELL_BAR_SEPARATOR = "⟡";
 export const SHELL_BAR_GAUGE_CELLS = GAUGE_CELLS;
 const RIGHT_PADDING = 2;
@@ -194,8 +201,9 @@ function buildSegments(model: ShellBarModel, theme: ShellBarTheme, presentation?
 	const cost = costSegment(model.costTotal, model.subscription, theme);
 	const usage = model.usage ? renderUsageBar(model.usage, theme, model.modelId, paint) : undefined;
 	const statuses = model.statuses.map((status) => theme.fg(ROLE.STATUS, sanitizeStatus(status)));
+	const branding = getBranding();
 	return [
-		...(presentation?.density === "minimal" ? [] : [theme.fg(ROLE.BRAND, SHELL_BAR_BRAND)]),
+		...(presentation?.density === "minimal" ? [] : [brandPaint(theme, branding, shellBarBrand(branding))]),
 		location,
 		...(presentation?.visibility.modelDetails === false ? [] : [modelSegment]),
 		...(presentation?.visibility.usageCost === false ? [] : [context, cost, ...(usage ? [usage] : [])]),
@@ -339,7 +347,8 @@ const paintChromeRow = (theme: ShellBarTheme, row: string) => paintSurfaceRow(ro
 function projectIdentity(cwd: string, theme: ShellBarTheme): { name: string; full: string } {
 	const path = sanitizeStatus(cwd);
 	const name = path.split("/").filter((part) => part.length > 0).pop() ?? path;
-	const label = `${theme.fg(ROLE.BRAND, "✿")} ${theme.fg(ROLE.VALUE, theme.bold(name))}`;
+	const branding = getBranding();
+	const label = `${brandPaint(theme, branding, branding.glyph)} ${theme.fg(ROLE.VALUE, theme.bold(name))}`;
 	return { name: label, full: `${label}  ${theme.fg(ROLE.PATH, path)}` };
 }
 
@@ -441,14 +450,14 @@ export function renderShellStatusBar(model: ShellBarModel, theme: ShellBarTheme,
 	return { rows: [paintChromeRow(theme, ` ${fitPanelLine(left, "", room)} `)], headerRow: 0 };
 }
 
-const HEADER_BRAND = "✿ Gentle Shell";
-
 // Narrower than the width, widest first: dropping the profile, then the
 // effort, then the whole location keeps the brand and the model alive.
 // Once location goes, restore effort if it fits before trying model-only
 // alongside the right-aligned counters.
 function headerLeftStages(model: ShellHeaderModel, theme: ShellBarTheme, showModelDetails: boolean): string[][] {
-	const brand = theme.fg(ROLE.BRAND, theme.bold(HEADER_BRAND));
+	const branding = getBranding();
+	// headerBrand() is byte-identical to the previous literal "✿ Gentle Shell" at the defaults.
+	const brand = brandPaint(theme, branding, theme.bold(headerBrand(branding)));
 	const location = locationSegment(model, theme);
 	if (!showModelDetails) return [[brand, location], [brand]];
 	const withEffort = executionSegment(model.modelId, model.effort, theme);
@@ -613,7 +622,8 @@ function headerContent(model: ShellHeaderModel, theme: ShellBarTheme, width: num
 		const usageStart = visibleWidth(left) + (targetWidth - visibleWidth(left) - visibleWidth(right)) + visibleWidth(ctxCost) + visibleWidth(` ${SHELL_BAR_SEPARATOR} `);
 		return { text, usageSpan: { start: usageStart, end: usageStart + visibleWidth(usageText) } };
 	}
-	const brand = presentation?.density === "minimal" ? "" : theme.fg(ROLE.BRAND, theme.bold(HEADER_BRAND));
+	const branding = getBranding();
+	const brand = presentation?.density === "minimal" ? "" : brandPaint(theme, branding, theme.bold(headerBrand(branding)));
 	if (jobs && visibleWidth(jobs) <= targetWidth) {
 		const left = visibleWidth(brand) + RIGHT_PADDING + visibleWidth(jobs) <= targetWidth ? brand : "";
 		return { text: left + " ".repeat(targetWidth - visibleWidth(left) - visibleWidth(jobs)) + jobs };

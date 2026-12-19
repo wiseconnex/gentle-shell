@@ -8,6 +8,7 @@ import { resolveAnimationPolicy, type AnimationPolicy } from "../lib/animation-p
 import { PI_SUBCOMMANDS } from "../lib/gentle-shell-launcher.ts";
 import { gentlePiConfigHome } from "../lib/agent-home.ts";
 import { isChildSession } from "../lib/child-session.ts";
+import { getBranding } from "../lib/branding.ts";
 
 
 import { BANNER_COLORS, DEFAULT_BANNER_CONFIG, type BannerColor, type BannerConfig } from "../lib/banner-config.ts";
@@ -21,6 +22,13 @@ const BANNER_PALETTES: Record<BannerColor, { rose: [number, number, number]; lab
   green: { rose: [110, 220, 145], label: [85, 175, 115], value: [145, 240, 170], logoFresh: [120, 230, 150], logoDim: [30, 95, 50] },
 };
 
+// TEXT_LOGO keeps the built-in rows verbatim: the letter-span and stroke math
+// below (LETTER_WEIGHTS, LOGO_BOUNDS, the pen animation) is derived from it, and
+// the shipped fork-local branding asset (branding/assets/logo-ascii.txt) is
+// pinned byte-identical to it. The rendered rows come from the branding loader
+// (getBranding().logo), which validates a custom logo against the same row count
+// and width contract. (Tests parse the array below as JSON, so it holds only the
+// rows.)
 const TEXT_LOGO = [
   "                  ▄▄▄▀▀▀▀▀██                                ▄▄▀▄▄          ▄▄█▀▀▀██   ▄▄▀██               ▄▄▀▄▄   ▄▄▀▄▄",
   "              ▄▄█▀▀▒▒▒▒▒▄▄█▀▒                   ▄██     ▄▄█▀█▄█▀▒▒       ▄█▀▀▒▒▒▄█▀▒ ▄██▄█▀▒           ▄▄█▀█▄█▀▄▄█▀█▄█▀▒",
@@ -688,7 +696,11 @@ export default function (pi: ExtensionAPI) {
     const bannerConfig = await readBannerConfig();
     const palette = BANNER_PALETTES[bannerConfig.color];
     const roseBase = padLines(normalizeAscii(ROSE_LARGE_RAW));
-    const logoBase = padLines(TEXT_LOGO);
+    // The fork-local logo: branding's rows when valid, else the built-in ones —
+    // the same row count and width contract either way, so the layout math
+    // below (sideBySideMinWidth, the per-width fallbacks) keeps working.
+    const branding = getBranding();
+    const logoBase = padLines(branding.logo);
     void warmupLetterStrokes();
 
     let gitBranch = "Not a git repo";
@@ -855,6 +867,16 @@ export default function (pi: ExtensionAPI) {
             b.addRow();
             b.center(width);
 
+            // The pen animation is tied to the built-in glyph geometry: its spans
+            // and stroke maps derive from TEXT_LOGO, so a valid fork-local custom
+            // logo (same row count, ≤ the built-in width) renders as the completed
+            // static ink instead of through the pen. The layout contract is
+            // unchanged either way.
+            const logoIsBuiltIn = branding.logo.length === TEXT_LOGO.length && branding.logo.every((row, index) => row === TEXT_LOGO[index]);
+            const penLogoCells = (line: string, rowIdx: number): LayoutCell[] =>
+              logoIsBuiltIn
+                ? buildPenLogoLine(line, rowIdx, logoBase.lines.length, tick)
+                : Array.from(line, (ch) => ({ char: ch, type: (ch === " " ? "none" : "logo-ink") as CellType }));
             if (state.mode === "minimal") {
               if (bannerConfig.showTextLogo) {
                 if (width >= logoBase.width + 2) {
@@ -862,15 +884,15 @@ export default function (pi: ExtensionAPI) {
                     const logoLine = logoBase.lines[logoI];
                     b.addRow();
                     b.lines[b.lines.length - 1].push(
-                      ...buildPenLogoLine(logoLine, logoI, logoBase.lines.length, tick),
+                      ...penLogoCells(logoLine, logoI),
                     );
                     b.center(width);
                   }
                 } else {
                   b.addRow();
-                  b.add("accent", "✿ ");
-                  b.add("value", "Gentle Shell");
-                  b.add("accent", " ✿");
+                  b.add("accent", `${branding.glyph} `);
+                  b.add("value", branding.name);
+                  b.add("accent", ` ${branding.glyph}`);
                   b.center(width);
                 }
               }
@@ -890,7 +912,7 @@ export default function (pi: ExtensionAPI) {
                 b.add("none", "   ");
                 if (logoI >= 0 && logoI < logoBase.lines.length) {
                   b.lines[b.lines.length - 1].push(
-                    ...buildPenLogoLine(logoLine, logoI, logoBase.lines.length, tick),
+                    ...penLogoCells(logoLine, logoI),
                   );
                 } else {
                   b.add("none", " ".repeat(logoBase.width));
@@ -905,7 +927,7 @@ export default function (pi: ExtensionAPI) {
                   const logoLine = logoBase.lines[logoI];
                   b.addRow();
                   b.lines[b.lines.length - 1].push(
-                    ...buildPenLogoLine(logoLine, logoI, logoBase.lines.length, tick),
+                    ...penLogoCells(logoLine, logoI),
                   );
                   b.center(width);
                 }
@@ -915,9 +937,9 @@ export default function (pi: ExtensionAPI) {
                 }
               } else if (bannerConfig.showTextLogo) {
                 b.addRow();
-                b.add("accent", "✿ ");
-                b.add("value", "Gentle Shell");
-                b.add("accent", " ✿");
+                b.add("accent", `${branding.glyph} `);
+                b.add("value", branding.name);
+                b.add("accent", ` ${branding.glyph}`);
                 b.center(width);
                 if (showRose) {
                   b.addRow();
