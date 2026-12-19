@@ -569,7 +569,7 @@ function installAssets(ctx: DesktopContext, paths: DesktopPaths, assets: Assets,
 			mkdirSync(staged);
 			for (const file of shippedFiles(join(assets.modsDir, mod))) {
 				mkdirSync(join(staged, file, ".."), { recursive: true });
-				cpSync(join(assets.modsDir, mod, file), join(staged, file));
+				cpSync(join(assets.modsDir, mod, file), join(staged, file), { dereference: true });
 			}
 		}
 		cpSync(assets.layoutFile, join(paths.stage, "layouts", `${DESKTOP_LAYOUT}.json`));
