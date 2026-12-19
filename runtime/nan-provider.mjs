@@ -157,10 +157,44 @@ function cloneModel(model                    )                     {
 	};
 }
 
-function knownChatModels(ids                   )                       {
-	return ids.flatMap((id) => {
+// build the catalog from live rows: known ids keep
+// their curated config; unknown ids get a real entry from the row's own
+// metadata (the gateway publishes context/output/efforts/vision), falling back
+// to conservative defaults only where a field is missing. A model NaN adds
+// therefore appears without a gentle-pi release.
+const UNKNOWN_FALLBACK_CONTEXT = 128_000;
+const UNKNOWN_FALLBACK_OUTPUT = 16_384;
+
+function chatThinkingLevelMap(levels                   )                                         {
+	const set = new Set(levels);
+	if (set.has("low") && set.has("max")) return { off: null, minimal: null, xhigh: null, max: "max" };
+	return { off: "none"         , xhigh: null, max: "max"          };
+}
+
+function knownChatModels(rows                            )                       {
+	return rows.flatMap((row) => {
+		const id = typeof row.id === "string" ? row.id.trim() : "";
+		if (!id) return [];
 		const known = CHAT_MODELS.find((model) => model.id === id);
-		return known ? [cloneModel(known)] : [];
+		if (known) return [cloneModel(known)];
+		if (typeof row.mode === "string" && row.mode !== "chat") return [];
+		const numeric = (value         , fallback        ) => (typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.round(value) : fallback);
+		const contextWindow = numeric(row.context_window, UNKNOWN_FALLBACK_CONTEXT);
+		const maxTokens = Math.min(numeric(row.max_output_tokens, UNKNOWN_FALLBACK_OUTPUT), 131_072);
+		const reasoning = row.supports_reasoning === true;
+		const rawLevels = Array.isArray(row.reasoning_effort_levels) ? row.reasoning_effort_levels.filter((l)              => typeof l === "string") : [];
+		const label = typeof row.display_name === "string" && row.display_name.trim() ? row.display_name.trim() : id;
+		return [{
+			id,
+			name: label,
+			input: row.supports_vision === true ? ["text", "image"]          : ["text"]         ,
+			contextWindow,
+			...(maxTokens > UNKNOWN_FALLBACK_OUTPUT ? { maxTokens } : {}),
+			reasoning,
+			...(reasoning && rawLevels.length > 0 ? { thinkingLevelMap: chatThinkingLevelMap(rawLevels) } : {}),
+			api: "openai-completions"         ,
+			cost: ZERO_COST,
+		}                                                            ];
 	});
 }
 
@@ -168,13 +202,26 @@ function isRecord(value         )                                   {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+// live pass-through catalog
+/** One live catalog row from GET /models, as the gateway publishes it. */
+
+
+
+
+
+
+
+
+
+
+
 /** Returns undefined on an unusable response; an empty data array is authoritative. */
-async function fetchLiveModelIds(options
+async function fetchLiveModelRows(options
 
 
 
 
- )                                {
+ )                                         {
 	const { apiKey, signal, fetchImpl, timeoutMs } = options;
 	if (signal.aborted) return undefined;
 
@@ -200,13 +247,16 @@ async function fetchLiveModelIds(options
 		if (!isRecord(payload) || !Array.isArray(payload.data)) return undefined;
 		if (payload.data.length === 0) return [];
 
-		const ids = new Set        ();
+		const rows                    = [];
+		const seen = new Set        ();
 		for (const row of payload.data) {
 			if (!isRecord(row) || typeof row.id !== "string") continue;
 			const id = row.id.trim();
-			if (id) ids.add(id);
+			if (!id || seen.has(id)) continue;
+			seen.add(id);
+			rows.push(row                   );
 		}
-		return ids.size > 0 ? [...ids] : undefined;
+		return rows.length > 0 ? rows : undefined;
 	} catch {
 		// Discovery is best-effort. Never log request or response data: it may contain credentials.
 		return undefined;
@@ -330,18 +380,18 @@ function createCatalogConfig(options                     = {})
 				return;
 			}
 
-			const ids = await fetchLiveModelIds({
+			const rows = await fetchLiveModelRows({
 				apiKey,
 				signal: context.signal,
 				fetchImpl,
 				timeoutMs: options.timeoutMs ?? NAN_MODELS_TIMEOUT_MS,
 			});
-			if (revision !== credentialRevision || ids === undefined || context.signal.aborted) {
+			if (revision !== credentialRevision || rows === undefined || context.signal.aborted) {
 				return;
 			}
 
 			await context.publish({ update: () => {
-				if (revision === credentialRevision && !context.signal.aborted) catalog = knownChatModels(ids);
+				if (revision === credentialRevision && !context.signal.aborted) catalog = knownChatModels(rows);
 			} });
 		},
 	};

@@ -72,7 +72,7 @@ export function chatFromBranch(entries                    )                  {
 
 
 
-	                                                             
+
 
 
 
