@@ -68,6 +68,10 @@ The shipped defaults equal today's values byte for byte, so an untouched
 4. No restart is required for the TUI: `getBranding()` re-reads the files per
    render, so edits land on the next paint.
 
+## Entrypoints (wise flow)
+
+The fork exposes the TUI command `wise-flow` beside the upstream `gentle-shell` (`bin/wise-flow.mjs`, package `bin` entry). For the installed machine, `gentle-fork-sync` links `~/.local/bin/wise-flow` -> `~/.local/bin/gentle-shell`; GPUI is installed as `wise-flow-desktop` (compat symlink `gentle-shell-gpui`) with `wise-flow-desktop.desktop` and the `wise-flow` icon by `gentle-fork-update`. See `docs/PLAN-wise-flow-entrypoints.md` in the wise-flow workspace.
+
 ## Out of scope
 
 The standalone `gentle-shell-gpui` app keeps its compiled wordmark and has no
