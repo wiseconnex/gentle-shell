@@ -123,8 +123,8 @@ test("/gentle:guide asks the agent to drive the tour, which shows one step at a 
 	assert.deepEqual(h.messages, [{ message: { customType: "gentle-guide", content: GUIDE_AGENT_REQUEST, display: false }, options: { triggerTurn: true } }]);
 	assert.deepEqual(h.notices, ["Starting the guided tour with the agent…"]);
 	const started = await h.call({ action: "start" });
-	assert.match(started, /^Step 1\/4 · Welcome to Gentle Shell/);
-	assert.match(started, /Tour steps: Welcome to Gentle Shell, The prompt, Command palette, That's the tour/);
+	assert.match(started, /^Step 1\/4 · Welcome to wise flow/);
+	assert.match(started, /Tour steps: Welcome to wise flow, The prompt, Command palette, That's the tour/);
 	assert.equal(h.overlays.length, 1);
 	assert.equal(h.overlays[0]!.options().nonCapturing, true, "the user keeps typing in the prompt");
 	assert.match(await h.call({ action: "next" }), /^Step 2\/4 · The prompt/);
@@ -189,7 +189,7 @@ test("the agent is told about the tour, children get neither the tool nor the co
 test("without a terminal the agent still walks the steps in text, and no popover opens", async () => {
 	const h = harness();
 	(h.ctx as unknown as { mode: string }).mode = "rpc";
-	assert.match(await h.call({ action: "start" }), /^Step 1\/4 · Welcome to Gentle Shell/);
+	assert.match(await h.call({ action: "start" }), /^Step 1\/4 · Welcome to wise flow/);
 	assert.match(await h.call({ action: "next" }), /^Step 2\/4 · The prompt/);
 	assert.equal(await h.call({ action: "end" }), "Tour ended.");
 	assert.equal(h.overlays.length, 0);
@@ -198,7 +198,7 @@ test("without a terminal the agent still walks the steps in text, and no popover
 
 test("the palette lists the guided tour", () => {
 	const groups = buildCommandPaletteGroups([{ name: "gentle:guide", description: "Tour" }], {});
-	assert.deepEqual(groups.flatMap((group) => group.items.map((item) => [group.title, item.label])), [["Session", "Guided tour of Gentle Shell"]]);
+	assert.deepEqual(groups.flatMap((group) => group.items.map((item) => [group.title, item.label])), [["Session", "Guided tour of wise flow"]]);
 });
 
 test("a usage error lists the accepted arguments", async () => {

@@ -288,7 +288,7 @@ const PI_BUILTIN_COMMANDS: ReadonlySet<string> = new Set([
 const TERMINAL_COMMAND = fail("terminal_command", "Open that session's terminal to run /commands.");
 const TERMINAL_SHELL = fail("terminal_command", "Open that session's terminal to run ! shell commands.");
 const QUESTION_OPEN = fail("question_open", "Answer the open question first.");
-const NO_PROMPTS = fail("unsupported", "This session takes no prompts from the desktop. Update Gentle Shell and restart it.");
+const NO_PROMPTS = fail("unsupported", "This session takes no prompts from the desktop. Update wise flow and restart it.");
 const SESSION_COMPACTING = fail("session_compacting", "Pi is compacting this session and already holds one prompt for after it; send this one when compaction ends.");
 const ANSWER_IN_SESSION_TERMINAL = fail("answer_in_terminal", "Answer this question in that session's terminal.");
 
@@ -360,7 +360,7 @@ export function createDesktopActivityTimeline(clock: () => number = Date.now, gr
 	};
 }
 
-const NO_OWNER = fail("unsupported", "This session cannot run this action. Update Gentle Shell and restart it.");
+const NO_OWNER = fail("unsupported", "This session cannot run this action. Update wise flow and restart it.");
 
 const ESCALATION_WHILE_BUSY = fail("escalation_while_busy", "Raising the permission mode is refused while the agent, a background job or a subagent is running, or within 2 s after; try again when the session is idle.");
 

@@ -27,12 +27,12 @@ export interface GuideStep {
 }
 
 export const GUIDE_STEPS: readonly GuideStep[] = [
-	{ id: "welcome", title: "Welcome to Gentle Shell", region: "center",
-		body: "el Gentleman is a coding agent harness: it explores before it writes, tracks larger work, delegates to subagents and checks its own changes. This tour shows where everything lives." },
+	{ id: "welcome", title: "Welcome to wise flow", region: "center",
+		body: "wise flow is a coding agent harness: it explores before it writes, tracks larger work, delegates to subagents and checks its own changes. This tour shows where everything lives." },
 	{ id: "prompt", title: "The prompt", region: "editor",
 		body: "Ask for what you want in plain language. Slash commands start with /, and Esc stops the agent's current turn." },
 	{ id: "palette", title: "Command palette", region: "center", command: "gentle:commands", keymap: "commands", requires: "gentle:commands",
-		body: "Every Gentle command, grouped and searchable. Tab on a row gives that command a key of its own." },
+		body: "Every command, grouped and searchable. Tab on a row gives that command a key of its own." },
 	{ id: "keymaps", title: "Keymaps", region: "center", command: "gentle:customize", requires: "gentle:customize",
 		body: "Customize → Keymaps lists every shortcut: press Enter on one and then the new key. Changes apply after /reload." },
 	{ id: "models", title: "Models and profiles", region: "center", command: "gentle:profiles", requires: "gentle:profiles",

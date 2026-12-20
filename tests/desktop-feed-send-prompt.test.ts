@@ -126,7 +126,7 @@ test("S10: prompt templates and skills expand as in the editor; an unknown /word
 
 test("S10: a session without a prompt owner refuses send_prompt", async () => {
 	const o = owners({ sendPrompt: undefined });
-	assert.deepEqual(await run(o.owners, "send_prompt", { text: "hola" }), { ok: false, error: { code: "unsupported", message: "This session takes no prompts from the desktop. Update Gentle Shell and restart it." } });
+	assert.deepEqual(await run(o.owners, "send_prompt", { text: "hola" }), { ok: false, error: { code: "unsupported", message: "This session takes no prompts from the desktop. Update wise flow and restart it." } });
 });
 
 // ---- answer_question via the session ----
