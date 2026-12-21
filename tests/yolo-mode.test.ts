@@ -8,7 +8,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { captureReviewSessionIdentity, grantReviewSessionPermission, hasReviewSessionPermission, revokeReviewSessionPermission } from "../lib/review-session-standing-permission.ts";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { createGentleAiExtension } from "../extensions/gentle-ai.ts";
-import { YOLO_STATUS_TEXT, yoloBannerContent } from "../lib/yolo-session-policy.ts";
+import { YOLO_STATUS_TEXT, yoloBannerContent, SUPER_YOLO_DIRECTIVE, YOLO_DIRECTIVE } from "../lib/yolo-session-policy.ts";
 import { sidebarState } from "../lib/shell-sidebar.ts";
 
 const ON_TEXT = "🚀 YOLO ON 🔥 — destructive confirmations remain";
@@ -182,6 +182,15 @@ test("structured primary prompt gains and loses directive; named child does not 
 	await h.emit("before_agent_start", { ...event, agent: { name: "worker" } });
 	assert.doesNotMatch(options.appendSystemPrompt, /YOLO session standing permission/);
 	assert.ok(await h.emit("tool_call", { toolName: "bash", input: { command: "git push origin main" } }), "named child has no push waiver");
+});
+
+test("YOLO directives state the sensitive-path allowlist carve-out without granting secret disclosure", () => {
+	for (const directive of [SUPER_YOLO_DIRECTIVE, YOLO_DIRECTIVE]) {
+		assert.match(directive, /sensitive-path-allow\.json/);
+		assert.match(directive, /file tools/i);
+	}
+	assert.match(SUPER_YOLO_DIRECTIVE, /never read, print, copy, transmit or commit secrets or private credentials/);
+	assert.match(SUPER_YOLO_DIRECTIVE, /credential value is never printed, copied, transmitted or committed/i);
 });
 
 test("prompt preparation captures permission mode once per primary turn and never for children", async t => {
