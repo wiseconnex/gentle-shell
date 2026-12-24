@@ -486,26 +486,26 @@ function isolatedHomes(t: test.TestContext, agentDefinition: string): void {
 }
 
 test("reviewHostRelaySelection routes an explicit harness ref without consulting the agent definition", () => {
-	const launch = __testing.reviewHostRelaySelection("risk", { "review-risk": { model: "claude/opus" } }, undefined, () => { throw new Error("must not consult"); });
+	const launch = __testing.reviewHostRelaySelection("risk", { "review-risk": { model: "claude/opus" } }, undefined, undefined, () => { throw new Error("must not consult"); });
 	assert.deepEqual(launch.externalReviewer, { launcher: "claude", model: "opus" });
 	assert.equal(launch.selection, "claude/opus");
 	assert.equal(launch.routingKey, "review-risk");
 });
 
 test("reviewHostRelaySelection routes a bare alias through the role's declared external launcher", () => {
-	const launch = __testing.reviewHostRelaySelection("risk", { "review-risk": { model: "opus" } }, undefined, (key) => key === "review-risk" ? "claude" : undefined);
+	const launch = __testing.reviewHostRelaySelection("risk", { "review-risk": { model: "opus" } }, undefined, undefined, (key) => key === "review-risk" ? "claude" : undefined);
 	assert.deepEqual(launch.externalReviewer, { launcher: "claude", model: "opus" });
 	assert.equal(launch.selection, "opus");
 });
 
 test("reviewHostRelaySelection keeps the fail-closed refusal for a bare alias with no external launcher", () => {
-	const launch = __testing.reviewHostRelaySelection("risk", { "review-risk": { model: "opus" } }, undefined, () => undefined);
+	const launch = __testing.reviewHostRelaySelection("risk", { "review-risk": { model: "opus" } }, undefined, undefined, () => undefined);
 	assert.equal(launch.externalReviewer, undefined);
 	assert.equal(launch.selection, "opus");
 });
 
 test("reviewHostRelaySelection keeps provider/id selections in-process", () => {
-	const launch = __testing.reviewHostRelaySelection("risk", { "review-risk": { model: "nan/flash" } }, undefined, () => { throw new Error("must not consult"); });
+	const launch = __testing.reviewHostRelaySelection("risk", { "review-risk": { model: "nan/flash" } }, undefined, undefined, () => { throw new Error("must not consult"); });
 	assert.equal(launch.externalReviewer, undefined);
 	assert.equal(launch.selection, "nan/flash");
 });
