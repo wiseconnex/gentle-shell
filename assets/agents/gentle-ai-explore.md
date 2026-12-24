@@ -5,6 +5,7 @@ tools:
   - read
   - grep
   - find
+  - bash
   - web_enable
   - web_search
   - source_check
