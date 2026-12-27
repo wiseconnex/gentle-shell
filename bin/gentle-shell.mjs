@@ -1993,6 +1993,29 @@ async function handleDesktopCommand(commandArgs) {
 // kept), or `--rollback` to the kept one. Returns the exit code (a failure is
 // printed, not thrown, so `update --all` can go on); a failure leaves `current`
 // as it was.
+// Fork-local layer (FORK-CUSTOMIZATIONS.md "Relink tras upgrade"): a bundled
+// upgrade installs a fresh official release version whose gentle-pi copy is
+// plain upstream. When this machine carries the wise-flow fork, relink its
+// files (branding, extensions, layers) into the new version before it opens;
+// a missing script or a failure never blocks the upgrade.
+async function relinkForkAfterUpgrade() {
+	try {
+		const { existsSync } = await import("node:fs");
+		const { join } = await import("node:path");
+		const candidates = [
+			join(homedir(), ".local", "bin", "gentle-fork-sync"),
+			join(homedir(), "Projects", "wise-flow", "scripts", "gentle-fork-sync"),
+		];
+		const script = candidates.find((candidate) => existsSync(candidate));
+		if (script === undefined) return;
+		await new Promise((resolve) => {
+			const child = spawn(script, [], { stdio: "ignore", env: process.env, shell: false });
+			child.once("error", () => resolve(undefined));
+			child.once("exit", () => resolve(undefined));
+		});
+	} catch { /* relink failure never blocks the upgrade */ }
+}
+
 async function handleBundledUpgrade(bundled, commandArgs) {
 	const parsed = parseBundledUpgradeArgs(commandArgs);
 	if ("error" in parsed) fail(`gentle-shell upgrade: ${parsed.error}`, parsed.usage ? 2 : 1);
@@ -2021,6 +2044,7 @@ async function handleBundledUpgrade(bundled, commandArgs) {
 		return 1;
 	}
 	await refreshDesktopAfterUpgrade(bundled);
+	await relinkForkAfterUpgrade();
 	return 0;
 }
 
