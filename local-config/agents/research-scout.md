@@ -1,6 +1,6 @@
 ---
 name: research-scout
-description: "Research scout — barrido por UN eje del brief (web + fuentes primarias): inventario crudo con fuentes citadas. Escribe scouts/<eje>.md. External: agy Gemini 4 Hydrogen."
+description: "Research scout — barrido por UN eje del brief (web + fuentes primarias): inventario crudo con fuentes citadas. Escribe scouts/<eje>.md. External: agy Gemini 4 Helium."
 model: gemini-helium-medium
 thinking: medium
 runtime: external
