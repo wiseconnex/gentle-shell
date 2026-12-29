@@ -236,12 +236,23 @@ export async function runSessionTitleCheck(request: SessionTitleCheckRequest, de
 	try {
 		const manual = manualBaseFromName(request.currentName, state.autoTitle);
 		if (manual !== undefined && manual !== state.manualBase) state.manualBase = manual;
+		// S4 (updated): a human-assigned name is final — no topic suffix and no
+		// model call while it stands. A legacy composed title ("<manual> — topic")
+		// is restored once to the stored manual base and then left alone.
+		if (state.manualBase !== undefined) {
+			const frozen = cleanTitleText(state.manualBase);
+			if (frozen.length > 0) state.autoTitle = frozen;
+			if (frozen.length > 0 && frozen !== cleanTitleText(request.currentName)) {
+				return { kind: "applied", title: frozen, topic: state.lastTopic ?? "", state };
+			}
+			return { kind: "unchanged", topic: state.lastTopic ?? "", state };
+		}
 		const selection = parseModelSelection(deps.modelSelection ?? SESSION_TITLE_MODEL);
 		const model = selection && deps.registry ? deps.registry.find(selection.provider, selection.id) : undefined;
 		if (!model) return { kind: "skipped", state };
 		const auth = await deps.registry!.getApiKeyAndHeaders(model);
 		if (auth.ok === false) return { kind: "skipped", state };
-		const base = state.manualBase ?? projectName(request.cwd, deps.gitTop === undefined ? undefined : await deps.gitTop(request.cwd));
+		const base = projectName(request.cwd, deps.gitTop === undefined ? undefined : await deps.gitTop(request.cwd));
 		const prompt = buildTitlePrompt({
 			base,
 			currentTitle: request.currentName,

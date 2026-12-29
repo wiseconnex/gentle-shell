@@ -127,16 +127,20 @@ test("the same topic keeps the current name untouched", async () => {
 	assert.equal(calls.length, 1, "the cheap model still answers once per turn");
 });
 
-test("a stored manual base and a human-set name win over the project name", async () => {
-	const { deps } = checkDeps("ship list");
-	const stored = await runSessionTitleCheck(
+test("a manual name stays frozen and a legacy composed title is restored to the stored manual base", async () => {
+	const { deps, calls } = checkDeps("ship list");
+	const legacy = await runSessionTitleCheck(
 		{ cwd: "/work/repo", currentName: "My Release — draft", state: { autoTitle: "My Release — draft", manualBase: "My Release" } },
 		deps);
-	assert.equal(stored.kind, "applied");
-	assert.equal(stored.title, "My Release — ship list");
+	assert.equal(legacy.kind, "applied");
+	assert.equal(legacy.title, "My Release", "the topic suffix is dropped and the manual base restored");
+	assert.equal(legacy.state.autoTitle, "My Release");
+	assert.equal(calls.length, 0, "a frozen manual name costs no model call");
 	const detected = await runSessionTitleCheck({ cwd: "/work/repo", currentName: "Human label", state: { autoTitle: "repo — old" } }, deps);
-	assert.equal(detected.kind, "applied");
-	assert.equal(detected.title, "Human label — ship list");
+	assert.equal(detected.kind, "unchanged", "a human-set name is never rewritten");
+	assert.equal(detected.state.manualBase, "Human label");
+	assert.equal((await runSessionTitleCheck({ cwd: "/work/repo", currentName: "Human label", state: detected.state }, deps)).kind, "unchanged");
+	assert.equal(calls.length, 0, "still no model call while the manual name stands");
 });
 
 test("a missing model, failed auth, missing registry or failed completion skips silently", async () => {
@@ -307,8 +311,9 @@ test("state persists through session entries and a human name resumes as the man
 	const manualCtx = fakeCtx(name, { branch: [entry], cwd: "/work/repo" });
 	await fire("session_start", manualCtx, { reason: "resume" });
 	await fire("turn_end", manualCtx);
-	await eventually(() => complete.calls.length === 3, "the manual resume titles again");
-	assert.deepEqual(names, ["repo — topic one", "Release prep — topic one"]);
+	await settle();
+	assert.equal(complete.calls.length, 2, "a human name freezes the automatic title: no model call");
+	assert.deepEqual(names, ["repo — topic one"], "the manual name is never rewritten");
 });
 
 test("/session-title off stops the calls, on resumes and auto forgets the manual base", async () => {
@@ -334,11 +339,12 @@ test("/session-title off stops the calls, on resumes and auto forgets the manual
 	await fire("session_info_changed", ctx);
 	topic = "ship list";
 	await fire("turn_end", ctx);
-	await eventually(() => names.length === 2, "the human name becomes the manual base");
-	assert.deepEqual(names, ["repo — auth flow", "My Release — ship list"]);
+	await settle();
+	assert.deepEqual(names, ["repo — auth flow"], "a human name stays untouched");
+	assert.equal(calls.length, 1, "no model call while the manual name stands");
 	await command.handler("auto", ctx);
-	await eventually(() => names.length === 3, "auto returns to the project base");
-	assert.deepEqual(names, ["repo — auth flow", "My Release — ship list", "repo — ship list"]);
+	await eventually(() => names.length === 2, "auto returns to the project base");
+	assert.deepEqual(names, ["repo — auth flow", "repo — ship list"]);
 	await command.handler("banana", ctx);
 	assert.deepEqual(messages.at(-1), ["Usage: /session-title off | on | auto", "warning"]);
 });

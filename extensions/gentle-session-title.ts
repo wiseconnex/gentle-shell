@@ -19,6 +19,7 @@ import {
 	encodeSessionTitleState,
 	isSessionTitleEnabled,
 	lastMessageExcerpts,
+	cleanTitleText,
 	manualBaseFromName,
 	runSessionTitleCheck,
 	sessionTitleStateFromBranch,
@@ -113,11 +114,12 @@ export function createSessionTitleExtension(options: SessionTitleExtensionOption
 				},
 			);
 			if (live !== session) return;
+			const before = JSON.stringify(session.state);
+			session.state = result.state;
 			if (result.kind === "applied") {
-				session.state = result.state;
 				try { pi.setSessionName(result.title); } catch { /* the name matters less than the session */ }
-				persist();
 			}
+			if (result.kind === "applied" || JSON.stringify(session.state) !== before) persist();
 		};
 
 		pi.on("session_start", (_event, ctx) => {
@@ -161,7 +163,7 @@ export function createSessionTitleExtension(options: SessionTitleExtensionOption
 		pi.on("agent_start", (_event, ctx) => { if (owns(ctx) && live) live.runChecked = false; });
 
 		pi.registerCommand(SESSION_TITLE_COMMAND, {
-			description: "Automatic session titles: off, on, or auto (forget the manual base set with /name).",
+			description: "Automatic session titles: off, on, or auto (a /name you set stays fixed; auto returns to automatic titles).",
 			handler: async (args, ctx) => {
 				if (!ctx.hasUI) return;
 				const arg = args.trim().toLowerCase();
@@ -182,9 +184,11 @@ export function createSessionTitleExtension(options: SessionTitleExtensionOption
 				}
 				if (arg === "auto") {
 					delete live.state.manualBase;
+					const current = currentName();
+					if (current !== undefined) live.state.autoTitle = cleanTitleText(current);
 					persist();
 					requestCheck();
-					return ctx.ui.notify("Manual base forgotten; titles return to the project name on the next check.", "info");
+					return ctx.ui.notify("Manual name forgotten; titles return to the project name on the next check.", "info");
 				}
 				return ctx.ui.notify(USAGE, "warning");
 			},
