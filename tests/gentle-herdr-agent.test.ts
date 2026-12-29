@@ -41,13 +41,13 @@ test("Gentle Shell reports its own Herdr agent identity, session and lifecycle s
 	const h = harness();
 	await h.fire("session_start", { reason: "startup" });
 	await settle();
-	assert.deepEqual(h.requests[0], {
-		id: h.requests[0].id, method: "pane.report_agent_session",
-		params: { pane_id: "pane-1", source: "gentle-shell", agent: "gentle-shell", seq: h.requests[0].params.seq,
-			session_start_source: "startup", agent_session_path: "/sessions/root.jsonl" },
-	});
+	assert.equal(h.requests[0].method, "pane.report_agent");
+	assert.deepEqual(h.requests[0].params, { pane_id: "pane-1", source: "gentle-shell", agent: "gentle-shell",
+		state: "idle", message: undefined, seq: h.requests[0].params.seq, agent_session_path: "/sessions/root.jsonl" });
+	assert.equal(h.requests[1].method, "pane.report_agent_session");
 	assert.deepEqual(h.requests[1].params, { pane_id: "pane-1", source: "gentle-shell", agent: "gentle-shell",
-		state: "idle", message: undefined, seq: h.requests[1].params.seq, agent_session_path: "/sessions/root.jsonl" });
+		seq: h.requests[1].params.seq, session_start_source: "startup", agent_session_path: "/sessions/root.jsonl",
+		resume_argv: ["gentle-shell", "--session", "/sessions/root.jsonl"] });
 	assert.ok((h.requests[1].params.seq as number) > (h.requests[0].params.seq as number));
 	h.setIdle(false);
 	await h.fire("agent_start");
@@ -92,7 +92,8 @@ test("Gentle Shell Herdr reporter keeps only the latest queued state while a rep
 		env: { HERDR_ENV: "1", HERDR_PANE_ID: "p", HERDR_SOCKET_PATH: "/s", GENTLE_SHELL_HERDR_REPORTER: "1" },
 		send: (request) => {
 			requests.push(request as Request);
-			return (request as Request).method === "pane.report_agent" && requests.length === 2
+			const stateSends = requests.filter((r) => (r as Request).method === "pane.report_agent").length;
+			return (request as Request).method === "pane.report_agent" && stateSends === 2
 				? new Promise<void>((resolve) => { release = resolve; }) : Promise.resolve();
 		},
 	})({ on: (name: string, fn: Handler) => handlers.set(name, fn), events: { on: () => () => {} } } as unknown as ExtensionAPI);
@@ -106,6 +107,9 @@ test("Gentle Shell Herdr reporter keeps only the latest queued state while a rep
 	release?.();
 	await settle(); await settle();
 	const states = requests.filter((request) => request.method === "pane.report_agent").map((request) => request.params.state);
-	assert.deepEqual(states, ["idle", "working"]);
+	// idle (startup state report), working (in flight, held), and the coalesced
+	// latest working after release: the intermediate idle queued during the flight
+	// is never sent.
+	assert.deepEqual(states, ["idle", "working", "working"]);
 	assert.equal(requests.at(-1)?.params.agent_session_id, "id-1");
 });

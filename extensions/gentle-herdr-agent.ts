@@ -54,6 +54,11 @@ export function createHerdrAgentExtension(options: HerdrAgentOptions = {}) {
 		const send = options.send ?? socketTransport(env);
 		let seq = Date.now() * 1000;
 		let sessionRef: Record<string, string> | undefined;
+		// Herdr's restart resumes a pane with this argv (plain command name, no
+		// apostrophes): without it, a restored gentle-shell pane came back as the
+		// system `pi --session ...`, which is not Gentle Shell.
+		let resumeArgv: string[] | undefined;
+		let stateReported = false;
 		let rootSession = false;
 		let agentActive = false;
 		let blockedCount = 0;
@@ -73,12 +78,17 @@ export function createHerdrAgentExtension(options: HerdrAgentOptions = {}) {
 			let id: unknown;
 			try { file = ctx.sessionManager?.getSessionFile?.(); } catch { file = undefined; }
 			try { id = ctx.sessionManager?.getSessionId?.(); } catch { id = undefined; }
-			sessionRef = typeof file === "string" && (posix.isAbsolute(file) || win32.isAbsolute(file))
-				? { agent_session_path: file }
+			const absolute = typeof file === "string" && (posix.isAbsolute(file) || win32.isAbsolute(file));
+			sessionRef = absolute
+				? { agent_session_path: file as string }
 				: typeof id === "string" && id.length > 0 ? { agent_session_id: id } : undefined;
+			resumeArgv = absolute && !/[\u0000-\u001f\u007f']/.test(file as string)
+				? ["gentle-shell", "--session", file as string]
+				: undefined;
 		};
 		const reportSession = (sessionStartSource?: string) => sessionRef
-			? send(request("pane.report_agent_session", { seq: ++seq, session_start_source: sessionStartSource })).catch(() => {})
+			? send(request("pane.report_agent_session", { seq: ++seq, session_start_source: sessionStartSource,
+				...(stateReported && resumeArgv !== undefined ? { resume_argv: resumeArgv } : {}) })).catch(() => {})
 			: Promise.resolve();
 		// One report in flight, only the latest state queued behind it.
 		const drain = async () => {
@@ -89,11 +99,19 @@ export function createHerdrAgentExtension(options: HerdrAgentOptions = {}) {
 					const next = queued;
 					queued = undefined;
 					await send(request("pane.report_agent", { state: next.state, message: next.message, seq: next.seq })).catch(() => {});
+					// Herdr only accepts a resume_argv-carrying session report once the
+					// reporter holds the pane (a state report went out first).
+					stateReported = true;
 				}
 			} finally {
 				inFlight = false;
 				if (queued) void drain();
 			}
+		};
+		// Wait until the queued state report actually went out (herdr requires it
+		// before a resume_argv-carrying session report).
+		const drainWait = async () => {
+			for (let i = 0; i < 200 && (inFlight || queued !== undefined); i += 1) await new Promise((resolve) => setTimeout(resolve, 5));
 		};
 		const publish = (force = false) => {
 			const next = blockedCount > 0 ? { state: "blocked" as const, message: blockedMessage }
@@ -121,10 +139,13 @@ export function createHerdrAgentExtension(options: HerdrAgentOptions = {}) {
 			if (ctx.mode !== "tui") return;
 			rootSession = true;
 			updateSessionRef(ctx);
-			await reportSession((event as { reason?: string } | undefined)?.reason);
 			// A reload can replace this extension mid-run without another agent_start.
 			agentActive = ctx.isIdle?.() === false;
+			// State report first (herdr requires it before resume_argv travels), then
+			// the session report that lets a Herdr restart resume this pane as Gentle Shell.
 			publish(true);
+			await drainWait();
+			await reportSession((event as { reason?: string } | undefined)?.reason);
 		});
 		pi.on("agent_start", (_event, ctx) => {
 			if (!rootSession) return;
