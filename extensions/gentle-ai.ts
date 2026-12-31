@@ -2995,19 +2995,45 @@ function unquotedTildePrefix(raw: string): boolean {
 	return true;
 }
 
+// The reader-only command set of the shell-word waiver: a line is verifiable
+// only when it is exactly one simple command whose name can only read. Any
+// other first word (env, tar, git, docker, ssh, xargs, an interpreter) may
+// change the directory, the environment or the execution context before the
+// path is opened, so the waiver never applies to it.
+const WAIVER_READER_COMMANDS = new Set([
+	"cat", "tac", "nl", "head", "tail", "less", "more", "strings",
+	"grep", "egrep", "fgrep", "cut", "wc", "diff", "cmp",
+	"jq", "ls", "stat",
+	"sha256sum", "shasum", "md5sum",
+]);
+
+// A word that assigns a variable (`HOME=/x`) changes the environment the
+// command runs and expands in, so any assignment word makes the line
+// unverifiable for the waiver.
+const SHELL_ASSIGNMENT_WORD = /^[A-Za-z_][A-Za-z0-9_]*=/;
+
 function findSensitiveCommandPath(command: string, env: NodeJS.ProcessEnv = process.env, cwd?: string): string | undefined {
 	const segments = shellCommandSegments(command);
 	const names = commandLineNames(command);
 	const exposed = names.some((name) => EXPOSING_COMMANDS.has(name));
 	const sourced = names.some((name) => name === "." || name === "source");
 	const namesSshWriter = names.some((name) => SSH_WRITER_COMMANDS.has(name));
-	// The verifiable-line gate of the shell-word waiver (S2): the waiver lets
-	// the guard resolve exactly what the shell will open, so a line that changes
-	// word resolution is never verifiable — a `cd`/`pushd`/`popd` word (the
-	// next command reads by a name this line does not show), a substitution
-	// (`$(` and `${…}` are `$`, backticks the other form) or any `$` expansion.
-	const navigates = names.some((name) => name === "cd" || name === "pushd" || name === "popd");
-	const lineVerifiable = !navigates && !command.includes("$") && !command.includes("`");
+	// The verifiable-line gate of the shell-word waiver (S2) is an allowlist,
+	// not a blocklist: the line must be ONE simple reader command, so no other
+	// word can change the directory, the environment or the context the path is
+	// opened in — a `cd`/`env -C`/`tar -C`/`git -C`, an assignment word
+	// (`HOME=/x`), a `source`, a second command or a pipe all keep the current
+	// block. A substitution (`$(`, backticks) or any `$` expansion does too.
+	const lineVerifiable = segments.length === 1
+		&& WAIVER_READER_COMMANDS.has(commandName(segments[0].words[0] as string))
+		&& !sourced
+		&& !segments[0].words.some((word) => SHELL_ASSIGNMENT_WORD.test(word))
+		&& !command.includes("$")
+		&& !command.includes("`");
+	// The waiver's tilde forms expand against the ambient home (os.homedir());
+	// when the session's own environment names a different HOME, bash expands
+	// against that one and the guard cannot tell which — no tilde word waives.
+	const homeVerifiable = env.HOME === undefined || env.HOME === homedir();
 	// The allowlist is read at most once per line, and only when a sensitive
 	// word first needs the waiver decision.
 	let allowlist: readonly string[] | undefined;
@@ -3017,7 +3043,7 @@ function findSensitiveCommandPath(command: string, env: NodeJS.ProcessEnv = proc
 		// and a quoted or escaped leading `~` stays literal while the waiver's
 		// spelling would expand it to the home. Only the plain unquoted `~` and
 		// `~/…` forms expand the way the guard resolves them.
-		if (word.startsWith("~") && (raw === undefined || !unquotedTildePrefix(raw) || (word !== "~" && word[1] !== "/"))) return false;
+		if (word.startsWith("~") && (!homeVerifiable || raw === undefined || !unquotedTildePrefix(raw) || (word !== "~" && word[1] !== "/"))) return false;
 		// A glob in the word expands to more than the one path spelled.
 		if (word.includes("*") || word.includes("?") || word.includes("[")) return false;
 		allowlist ??= loadSensitivePathAllowlist(env, gentlePiConfigHome(env), process.platform, cwd);

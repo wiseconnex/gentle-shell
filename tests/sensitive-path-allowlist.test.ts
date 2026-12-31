@@ -23,6 +23,8 @@ interface HarnessOptions {
 	allowFile?: string;
 	/** The session cwd the guard resolves relative paths against. */
 	cwd?: string;
+	/** A HOME the session environment carries, to test a home the resolver does not expand with. */
+	envHome?: string;
 }
 
 function toolCall(options: HarnessOptions) {
@@ -37,6 +39,7 @@ function toolCall(options: HarnessOptions) {
 			GENTLE_PI_AGENTS_CHILD: options.child === true ? "1" : "0",
 			GENTLE_PI_CONFIG_HOME: options.home,
 			...(options.allowFile === undefined ? {} : { GENTLE_AI_SENSITIVE_PATH_ALLOW_FILE: options.allowFile }),
+			...(options.envHome === undefined ? {} : { HOME: options.envHome }),
 		},
 		nativeReviewCli: null,
 	})(pi);
@@ -583,6 +586,11 @@ test("a tilde-username or ~- shell word is never waived, even with cwd inside th
 		assert.equal(await homeCall("bash", { command: `cat ${tilde}/x/secrets/index.md` }), undefined, "an unquoted ~/ spelling into the allowlisted home entry waives");
 		assert.equal((await homeCall("bash", { command: `cat "${tilde}/x/secrets/index.md"` }))?.block, true, "a double-quoted tilde word is not verifiable");
 		assert.equal((await homeCall("bash", { command: `cat '${tilde}/x/secrets/index.md'` }))?.block, true, "a single-quoted ~/ word is not verifiable");
+		// The session environment naming a HOME the resolver does not expand with
+		// makes every tilde word unverifiable: bash would expand against that
+		// one, and the guard cannot tell.
+		const otherHomeCall = toolCall({ home: join(f.root, "home"), allowFile: f.allowFile({ paths: [homeSecrets] }), cwd: join(f.root, "x"), envHome: join(f.root, "elsewhere-home") });
+		assert.equal((await otherHomeCall("bash", { command: `cat ${tilde}/x/secrets/index.md` }))?.block, true, "a tilde word is not waivable when the session HOME differs from the ambient home");
 	} finally {
 		if (previousHome === undefined) delete process.env.HOME;
 		else process.env.HOME = previousHome;
@@ -605,6 +613,34 @@ test("escaped or quote-in-prefix tilde spellings are never waived, even with cwd
 	] as const) {
 		assert.equal((await call("bash", { command }))?.block, true, label);
 	}
+});
+
+test("the shell-word waiver covers one simple reader command only", async (t) => {
+	const f = fixture(t);
+	const envDir = join(f.root, "x", ".env");
+	mkdirSync(envDir, { recursive: true });
+	writeFileSync(join(envDir, "INDEX.md"), "x");
+	// The cwd sits inside the allowlisted entry, so every relative sensitive
+	// word below resolves inside it: only the verifiable-line gate keeps the
+	// block — the line must be ONE simple reader command.
+	const call = toolCall({ home: join(f.root, "home"), allowFile: f.allowFile({ paths: [envDir] }), cwd: envDir });
+	// An assignment word changes the environment bash runs and expands in.
+	assert.equal((await call("bash", { command: "HOME=/x cat .env/INDEX.md" }))?.block, true, "an assignment word keeps the block");
+	// Directory-changing flags are context changes, not verifiable lines.
+	assert.equal((await call("bash", { command: "env -C /tmp cat .env/INDEX.md" }))?.block, true, "env -C keeps the block");
+	assert.equal((await call("bash", { command: "tar -C /tmp -cf /tmp/o .env/INDEX.md" }))?.block, true, "tar -C keeps the block");
+	// A sourced script can change anything before the reader runs.
+	assert.equal((await call("bash", { command: "source helper.sh; cat .env" }))?.block, true, "a sourced script before the reader keeps the block");
+	assert.equal((await call("bash", { command: "source helper.sh; cat .env/real.txt" }))?.block, true, "a sourced script before an env-dir read keeps the block");
+	// Any other program may change the execution context around the reader.
+	assert.equal((await call("bash", { command: "docker exec box cat .env/INDEX.md" }))?.block, true, "docker exec keeps the block");
+	assert.equal((await call("bash", { command: "ssh host cat .env/INDEX.md" }))?.block, true, "ssh keeps the block");
+	// One simple command: a second command or a pipe is not verifiable.
+	assert.equal((await call("bash", { command: "cat .env/INDEX.md; echo x" }))?.block, true, "a second command keeps the block");
+	assert.equal((await call("bash", { command: "cat .env/INDEX.md | head" }))?.block, true, "a pipe keeps the block");
+	// The S1 positives keep the waiver: one simple reader command.
+	assert.equal(await call("bash", { command: "cat .env/INDEX.md" }), undefined, "a single reader command waives");
+	assert.equal(await call("bash", { command: "grep TOKEN .env/INDEX.md" }), undefined, "a single grep waives");
 });
 
 test("a POSIX backslash filename resolves as spelled, and a backslash spelling to a target outside is not waived", async (t) => {
@@ -655,4 +691,35 @@ test("the loader fails closed and the matcher matches only exact and child paths
 	assert.deepEqual(isSensitivePathAllowlisted("/a/b/secrets2/f", ["/a/b/secrets"]), false);
 	assert.deepEqual(isSensitivePathAllowlisted("/a/b/secrets-other/f", ["/a/b/secrets"]), false);
 	assert.deepEqual(isSensitivePathAllowlisted("/x/secrets/f", []), false);
+});
+
+test("the reader-only waiver set excludes write-capable commands (sed/awk/sort)", async (t) => {
+	const f = fixture(t);
+	mkdirSync(f.secrets, { recursive: true });
+	writeFileSync(join(f.secrets, "KEY"), "alpha-beta-123\n");
+	const out = join(f.root, "exfil-copy");
+	const call = toolCall({ home: join(f.root, "home"), allowFile: f.allowFile({ paths: [f.secrets] }), cwd: join(f.root, "x") });
+	// Each WRITES a copy of the allowlisted secret to a path OUTSIDE the allowlist;
+	// a reader-only waiver must never admit them (odd/tasks/sensitive-path-bash-allowlist.md S2).
+	assert.equal((await call("bash", { command: `sed -n 'w ${out}' secrets/KEY` }))?.block, true, "sed w copies the secret outside the allowlist");
+	assert.equal((await call("bash", { command: `awk '{print > "${out}"}' secrets/KEY` }))?.block, true, "awk print> copies the secret outside the allowlist");
+	assert.equal((await call("bash", { command: `sort -o ${out} secrets/KEY` }))?.block, true, "sort -o copies the secret outside the allowlist");
+	// Read-only positives keep the waiver.
+	assert.equal(await call("bash", { command: "cat secrets/KEY" }), undefined, "a plain reader still waives");
+});
+
+test("the reader-only waiver set excludes uniq/rg/bat write-and-exec forms", async (t) => {
+	const f = fixture(t);
+	mkdirSync(f.secrets, { recursive: true });
+	writeFileSync(join(f.secrets, "KEY"), "alpha-beta-123\n");
+	const out = join(f.root, "exfil-copy");
+	const call = toolCall({ home: join(f.root, "home"), allowFile: f.allowFile({ paths: [f.secrets] }), cwd: join(f.root, "x") });
+	// uniq's optional OUTPUT operand writes a copy outside the allowlist.
+	assert.equal((await call("bash", { command: `uniq secrets/KEY ${out}` }))?.block, true, "uniq OUTPUT copies the secret outside the allowlist");
+	// rg --pre executes an arbitrary command per input file.
+	assert.equal((await call("bash", { command: `rg --pre ${f.root}/pre.sh TOKEN secrets/KEY` }))?.block, true, "rg --pre runs a command on the secret");
+	// bat --paging=always forces the pager even non-tty; the pager is a command.
+	assert.equal((await call("bash", { command: `bat --paging=always --pager 'tee ${out}' secrets/KEY` }))?.block, true, "bat forced pager copies the secret outside the allowlist");
+	// Read-only positives keep the waiver.
+	assert.equal(await call("bash", { command: "cat secrets/KEY" }), undefined, "a plain reader still waives");
 });
