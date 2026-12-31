@@ -3,6 +3,7 @@ import { truncateToWidth } from "@earendil-works/pi-tui";
 import { type GentleAiTimingLookup } from "./gentle-ai-elapsed-store.ts";
 import { CARD_TONE, cardBodyRows, cardBottom, cardInnerWidth, cardLine, cardTop, floatRows, type Card, type CardTheme, type CardTone } from "./shell-card.ts";
 import { formatElapsed } from "./agents-widget.ts";
+import { getBranding } from "./branding.ts";
 import { sanitizeTerminalText, stripAnsi } from "./terminal-theme.ts";
 
 // Gentle AI tool cards: every call into the gentle-ai binary and every
@@ -72,8 +73,16 @@ const SEPARATOR = " · ";
 // The binary keeps its rose as a colored emoji (2 cells, no text-presentation
 // selector); Gentle Shell notices keep the flower.
 const CARD_GLYPH = "\u{1F339}";
+// `rdd recover` carries the brand mark in the brand gold instead of the rose.
+const RECOVER_GLYPH = "❖";
+const GOLD_FALLBACK = "#e2c187";
 const DETAIL_ROLE = "dim";
 const passthroughTheme: CardTheme = { fg: (_color, text) => text };
+
+function isReviewRecover(operationPath: string): boolean {
+	const trimmed = operationPath.trim();
+	return trimmed === `${REVIEW_PREFIX} recover` || trimmed.startsWith(`${REVIEW_PREFIX} recover `);
+}
 
 // The running/failed state stays visible until the call completes.
 function callTitle(status: LifecycleStatus, operationPath: string): string {
@@ -106,7 +115,12 @@ export class GentleAiCallCard {
 	private open = true;
 
 	update(status: LifecycleStatus, operationPath: string, theme: GentleAiRenderTheme, detail?: string, hint?: string, elapsed?: string): void {
-		this.card = { title: callTitle(status, operationPath), body: [], tone: STATUS_TONE[status], glyph: CARD_GLYPH };
+		const recover = isReviewRecover(operationPath);
+		this.card = {
+			title: callTitle(status, operationPath), body: [], tone: STATUS_TONE[status],
+			glyph: recover ? RECOVER_GLYPH : CARD_GLYPH,
+			...(recover ? { glyphColor: getBranding().headerColor || GOLD_FALLBACK } : {}),
+		};
 		this.theme = theme;
 		this.detail = detail;
 		this.hint = hint;

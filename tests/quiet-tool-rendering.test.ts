@@ -731,7 +731,8 @@ test("quiet tool rendering displays only finite safe Gentle AI operation paths",
 				routineRenderContext({ args: { command } }),
 			),
 		);
-		assert.equal(cardTitle(rendered), path === "review" ? "🌹 rdd running" : `🌹 rdd running · ${path.slice("review ".length)}`, command);
+		const glyph = path === "review recover" ? "❖" : "🌹";
+		assert.equal(cardTitle(rendered), path === "review" ? `${glyph} rdd running` : `${glyph} rdd running · ${path.slice("review ".length)}`, command);
 		assert.doesNotMatch(rendered, /change-123|private|secret|lineage|sha256|result\.json|incident\.json/);
 	}
 });

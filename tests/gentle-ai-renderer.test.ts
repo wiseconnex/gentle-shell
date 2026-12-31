@@ -614,3 +614,18 @@ test("float rose error results paint the error background on every row", () => {
 	assert.deepEqual(plain.map((line) => BLANK.test(line)), [true, false, false, true]);
 	for (const line of rows) assert.ok(line.startsWith(" \x1b[48;5;52m"), JSON.stringify(line));
 });
+
+test("an rdd recover call card paints the brand mark in gold", () => {
+	const card = new GentleAiCallCard();
+	card.update("completed", "review recover", plainTheme, undefined, "ctrl+o to expand");
+	const plain = card.render(70).map(stripAnsi);
+	assert.match(plain[0], /^╭─ ❖ rdd recover /);
+	const recorded = { fg: (color: string, text: string) => `<${color}>${text}</>` };
+	card.update("completed", "review recover", recorded);
+	const painted = card.render(70).join("\n");
+	assert.ok(painted.includes("38;2;226;193;135m❖"), "the recover glyph paints in brand gold");
+	assert.ok(!painted.includes("🌹"), "the rose is not used for recover");
+	// Other rdd operations keep the rose.
+	card.update("completed", "review status", plainTheme);
+	assert.match(card.render(70).map(stripAnsi)[0], /^╭─ 🌹 rdd status /);
+});

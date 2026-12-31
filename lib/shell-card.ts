@@ -1,5 +1,5 @@
 import { truncateToWidth, visibleWidth, wrapTextWithAnsi, type Component } from "@earendil-works/pi-tui";
-import { getBranding } from "./branding.ts";
+import { getBranding, paintHex } from "./branding.ts";
 
 // Gentle Shell cards: the shape every Gentle notice takes in the transcript
 // and above the editor. The same rounded frame as the prompt and the
@@ -20,6 +20,8 @@ export interface Card {
 	body: string[];
 	tone: CardTone;
 	glyph?: string;
+	/** Raw hex colour for the heading glyph only (e.g. the brand gold); unset paints it with the title role as before. */
+	glyphColor?: string;
 }
 
 export interface CardTheme {
@@ -155,10 +157,16 @@ function rule(length: number): string {
 }
 
 function titleText(card: Card, theme: CardTheme): { styled: string; width: number } {
-	const head = `${cardGlyph(card)} ${card.title}`;
-	const styled = card.subtitle
-		? `${theme.fg(TITLE_ROLE[card.tone], head)} ${theme.fg(SUBTITLE_ROLE, SEPARATOR)} ${theme.fg(SUBTITLE_ROLE, card.subtitle)}`
+	const glyph = cardGlyph(card);
+	const head = `${glyph} ${card.title}`;
+	// An unset glyphColor keeps the single role paint byte-identical; a set one
+	// paints only the glyph with that raw colour, the title keeps the tone role.
+	const headStyled = card.glyphColor
+		? `${paintHex(card.glyphColor, glyph)} ${theme.fg(TITLE_ROLE[card.tone], card.title)}`
 		: theme.fg(TITLE_ROLE[card.tone], head);
+	const styled = card.subtitle
+		? `${headStyled} ${theme.fg(SUBTITLE_ROLE, SEPARATOR)} ${theme.fg(SUBTITLE_ROLE, card.subtitle)}`
+		: headStyled;
 	return { styled, width: visibleWidth(head) + (card.subtitle ? visibleWidth(card.subtitle) + 3 : 0) };
 }
 
