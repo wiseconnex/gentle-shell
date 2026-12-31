@@ -1,6 +1,8 @@
 ---
 name: review-refuter
 description: Provider refuter role — read-only adjudication of whether a severe review finding is real, candidate-caused and blocking.
+sandbox: workspace-direct
+timeout: 1800
 tools:
   - "*": false
   - read

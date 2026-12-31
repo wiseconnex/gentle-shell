@@ -1,6 +1,8 @@
 ---
 name: review-validator
 description: Provider targeted-validator role — read-only check that a bounded correction resolves the corroborated review finding without new regressions.
+sandbox: workspace-direct
+timeout: 1800
 tools:
   - "*": false
   - read
