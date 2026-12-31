@@ -150,23 +150,25 @@ test("entries are normalized: a trailing slash still matches, and case is kept o
 	assert.equal(await call("read", { path: inside(f.secrets) }), undefined, "a trailing slash entry matches its directory");
 });
 
-test("the shell command path check never consults the allowlist", async (t) => {
+test("the shell command check consults the allowlist only on a verifiable line", async (t) => {
 	const f = fixture(t);
 	const envDir = join(f.root, "x", ".env");
 	const call = toolCall({ home: join(f.root, "home"), allowFile: f.allowFile({ paths: [envDir] }) });
-	// Shell words stay blocked even inside an allowlisted directory: a command
-	// line can resolve spellings the guard cannot verify.
-	assert.equal((await call("bash", { command: `cat ${join(envDir, "id_rsa")}` }))?.block, true, "cat inside the allowlisted directory is blocked");
-	assert.equal((await call("bash", { command: `rm ${join(envDir, "id_rsa")}` }))?.block, true, "rm inside the allowlisted directory is blocked");
+	// A verifiable word inside the allowlisted directory waives (S1), even
+	// though the directory does not exist yet: the raw and lexical spellings
+	// both place the absent tail inside the entry.
+	assert.equal(await call("bash", { command: `cat ${join(envDir, "id_rsa")}` }), undefined, "cat inside the allowlisted directory waives");
+	// Outside the allowlist the current block holds (S3).
 	assert.equal((await call("bash", { command: `cat ${join(f.root, "x", ".env.production")}` }))?.block, true, "cat a prefix sibling is blocked");
 	assert.equal((await call("bash", { command: "cat .env" }))?.block, true, "cat .env outside the allowlist is blocked");
+	assert.equal((await call("bash", { command: `rm ${join(f.root, "other", "secrets", "a.md")}` }))?.block, true, "rm outside the allowlist is blocked");
 });
 
 test("child sessions read the same allowlist", async (t) => {
 	const f = fixture(t);
 	const call = toolCall({ child: true, home: join(f.root, "home"), allowFile: f.allowFile({ paths: [f.secrets] }) });
 	assert.equal(await call("read", { path: inside(f.secrets) }), undefined);
-	assert.equal((await call("bash", { command: `cat ${inside(f.secrets)}` }))?.block, true, "child cat inside the allowlist is blocked");
+	assert.equal(await call("bash", { command: `cat ${inside(f.secrets)}` }), undefined, "child cat inside the allowlist waives on a verifiable line");
 	assert.equal((await call("read", { path: ".env" }))?.block, true, "child .env");
 });
 
@@ -288,16 +290,28 @@ test("entry and path spellings are platform-native: Windows folds case, POSIX do
 	}
 });
 
-test("a relative shell word is never waived, while the same relative path-tool input is", async (t) => {
+test("a verifiable shell word resolves against the tool call's cwd and waives inside the allowlist", async (t) => {
 	const f = fixture(t);
 	const envDir = join(f.root, "x", ".env");
 	mkdirSync(envDir, { recursive: true });
-	writeFileSync(join(envDir, "real.txt"), "x");
+	writeFileSync(join(envDir, "INDEX.md"), "x");
+	mkdirSync(join(f.root, "elsewhere"), { recursive: true });
 	const call = toolCall({ home: join(f.root, "home"), allowFile: f.allowFile({ paths: [envDir] }), cwd: join(f.root, "x") });
-	assert.equal(await call("read", { path: ".env/real.txt" }), undefined, "a relative path-tool input resolves against the session cwd");
-	assert.equal((await call("bash", { command: "cat .env/real.txt" }))?.block, true, "a relative shell word is never waived");
-	assert.equal((await call("bash", { command: "cat .env/real.txt && cd / && cat .env/real.txt" }))?.block, true, "a cd on the line cannot make the relative word waivable");
-	assert.equal((await call("bash", { command: `cat ${join(envDir, "real.txt")}` }))?.block, true, "the absolute spelling of the same word is blocked too");
+	assert.equal(await call("read", { path: ".env/INDEX.md" }), undefined, "the relative path-tool input still waives (S4, unchanged)");
+	// S1/T1(a): a relative sensitive word on a verifiable line resolves against
+	// the tool call's cwd and waives inside the allowlisted directory.
+	assert.equal(await call("bash", { command: "cat .env/INDEX.md" }), undefined, "a relative shell word inside the allowlist waives");
+	// S1/T1(b): the absolute spelling of the same path waives too.
+	assert.equal(await call("bash", { command: `cat ${join(envDir, "INDEX.md")}` }), undefined, "an absolute shell word inside the allowlist waives");
+	// S1/T1(c): the same relative word with the cwd outside the allowlist stays blocked.
+	const outside = toolCall({ home: join(f.root, "home"), allowFile: f.allowFile({ paths: [envDir] }), cwd: join(f.root, "elsewhere") });
+	assert.equal((await outside("bash", { command: "cat .env/INDEX.md" }))?.block, true, "a relative word with the cwd outside the allowlist stays blocked");
+	// S2: a cd/pushd/popd on the line is not verifiable, so the block holds.
+	assert.equal((await call("bash", { command: "cat .env/INDEX.md && cd / && cat .env/INDEX.md" }))?.block, true, "a cd on the line keeps the block");
+	assert.equal((await call("bash", { command: "cat .env/INDEX.md && pushd / && popd" }))?.block, true, "pushd and popd on the line keep the block");
+	// S2/T1(g): without the allowlist the block holds.
+	const noList = toolCall({ home: join(f.root, "home-no"), cwd: join(f.root, "x") });
+	assert.equal((await noList("bash", { command: "cat .env/INDEX.md" }))?.block, true, "no allowlist, no waiver");
 });
 
 test("an allowlisted spelling that is itself a symlink waives its real target (both sides resolve natively)", async (t) => {
@@ -310,7 +324,7 @@ test("an allowlisted spelling that is itself a symlink waives its real target (b
 	const linked = join(f.root, "x", ".env");
 	const call = toolCall({ home: join(f.root, "home"), allowFile: f.allowFile({ paths: [linked] }) });
 	assert.equal(await call("read", { path: `${linked}/id_rsa` }), undefined, "the linked spelling resolves to the allowlisted real target");
-	assert.equal((await call("bash", { command: `cat ${linked}/id_rsa` }))?.block, true, "cat through the linked directory is still blocked (shell never waives)");
+	assert.equal(await call("bash", { command: `cat ${linked}/id_rsa` }), undefined, "cat through the linked directory waives by the same native resolution");
 	const realCall = toolCall({ home: join(f.root, "home"), allowFile: f.allowFile({ paths: [outsideDir] }) });
 	assert.equal(await realCall("read", { path: join(outsideDir, "id_rsa") }), undefined, "the real spelling of the directory is waivable");
 });
@@ -334,17 +348,29 @@ test("a relative tool spelling is checked as Pi normalizes it: a .. after a syml
 	assert.equal((await call("read", { path: "../.env/note.txt" }))?.block, true, "a .. that normalizes outside stays blocked");
 });
 
-test("a shell word is never waived, however plainly it spells the path", async (t) => {
+test("a shell word inside the allowlist waives only when the line is verifiable", async (t) => {
 	const f = fixture(t);
 	const secrets = join(f.root, "x", "secrets");
 	mkdirSync(secrets, { recursive: true });
 	writeFileSync(join(secrets, "index.md"), "x");
 	const call = toolCall({ home: join(f.root, "home"), allowFile: f.allowFile({ paths: [secrets] }) });
-	assert.equal((await call("bash", { command: `cat ${join(secrets, "index.md")}` }))?.block, true, "a plain absolute word is blocked");
-	assert.equal((await call("bash", { command: `cat ${join(secrets, "'index.md'")}` }))?.block, true, "a quoted component is blocked");
-	assert.equal((await call("bash", { command: `cat ${join(secrets, '$X')}` }))?.block, true, "a variable component is blocked");
-	assert.equal((await call("bash", { command: `cat ${join(secrets, "*.txt")}` }))?.block, true, "a glob component is blocked");
-	assert.equal((await call("bash", { command: `cat ${join(secrets, "a\\ b.md")}` }))?.block, true, "an escaped component is blocked");
+	// S1: verifiable spellings waive — the guard resolves exactly the path the
+	// shell strips the word to.
+	assert.equal(await call("bash", { command: `cat ${join(secrets, "index.md")}` }), undefined, "a plain absolute word inside the allowlist waives");
+	assert.equal(await call("bash", { command: `cat ${join(secrets, "'index.md'")}` }), undefined, "a quoted component the shell strips waives");
+	// S2: substitution, expansion and globs make the line unverifiable, so the
+	// block holds however the word is spelled.
+	assert.equal((await call("bash", { command: `cat ${join(secrets, '$X')}` }))?.block, true, "a variable component is not verifiable");
+	assert.equal((await call("bash", { command: `cat $(cat ${join(secrets, "index.md")})` }))?.block, true, "a substitution is not verifiable");
+	assert.equal((await call("bash", { command: `cat \`cat ${join(secrets, "index.md")}\`` }))?.block, true, "backticks are not verifiable");
+	assert.equal((await call("bash", { command: `cat ${join(secrets, "*.md")}` }))?.block, true, "a glob component is not verifiable");
+	assert.equal((await call("bash", { command: `cat ${join(secrets, "?index.md")}` }))?.block, true, "a ? glob is not verifiable");
+	assert.equal((await call("bash", { command: `cat ${join(secrets, "[ab].md")}` }))?.block, true, "a [ glob is not verifiable");
+	assert.equal((await call("bash", { command: `cat ${join(secrets, "a\\ b.md")}` }))?.block, true, "an escaped component is a script, not a path");
+	// S2: command position, script syntax and source are never waived.
+	assert.equal((await call("bash", { command: join(secrets, "index.md") }))?.block, true, "a sensitive word in command position is never waived");
+	assert.equal((await call("bash", { command: `bash -c "cat ${join(secrets, "index.md")}"` }))?.block, true, "a script is never waived");
+	assert.equal((await call("bash", { command: `source ${join(secrets, "index.md")}` }))?.block, true, "sourcing a non-env file is never waived");
 });
 
 test("the waiver fails closed on a dangling link", async (t) => {
@@ -512,7 +538,7 @@ test("a tilde username, a lookalike $HOME and a brace list are blocked in comman
 	mkdirSync(envDir, { recursive: true });
 	writeFileSync(join(envDir, "index.md"), "x");
 	const call = toolCall({ home: join(f.root, "home"), allowFile: f.allowFile({ paths: [envDir] }) });
-	assert.equal((await call("bash", { command: `cat ${join(envDir, "index.md")}` }))?.block, true, "a plain absolute word is blocked");
+	// The plain absolute word itself waives now (S1); only the lookalike spellings stay blocked.
 	const tilde = String.fromCharCode(126);
 	for (const [label, command] of [
 		// `~user` names another user's home, never the entry.
@@ -522,6 +548,60 @@ test("a tilde username, a lookalike $HOME and a brace list are blocked in comman
 		// A brace list can expand to more than the one file spelled.
 		["brace list", `cat ${join(envDir, "{index.md,x}")}`],
 		["single brace", `cat ${join(envDir, "{index.md}")}`],
+	] as const) {
+		assert.equal((await call("bash", { command }))?.block, true, label);
+	}
+});
+
+test("a tilde-username or ~- shell word is never waived, even with cwd inside the allowlist", async (t) => {
+	const f = fixture(t);
+	const envDir = join(f.root, "x", ".env");
+	mkdirSync(envDir, { recursive: true });
+	writeFileSync(join(envDir, "index.md"), "x");
+	// The cwd sits INSIDE the allowlisted entry: a leading `~` the guard does
+	// not model would otherwise resolve to a cwd-relative spelling the waiver
+	// covers, while bash expands `~user`, `~+` and `~-` somewhere else.
+	const call = toolCall({ home: join(f.root, "home"), allowFile: f.allowFile({ paths: [envDir] }), cwd: envDir });
+	const tilde = String.fromCharCode(126);
+	assert.equal((await call("bash", { command: `cat ${tilde}root/.ssh/id_rsa` }))?.block, true, "a tilde-username word is not verifiable");
+	assert.equal((await call("bash", { command: `cat ${tilde}-/secrets/a.md` }))?.block, true, "a ~- word is not verifiable");
+	assert.equal((await call("bash", { command: `cat ${tilde}+/secrets/a.md` }))?.block, true, "a ~+ word is not verifiable");
+	assert.equal((await call("bash", { command: `cat '${tilde}root/.ssh/id_rsa'` }))?.block, true, "a single-quoted tilde word is not verifiable");
+	// With the home pinned to a fixture directory, the plain unquoted `~/…`
+	// form keeps the waiver into an allowlisted entry under it, while the same
+	// spelling quoted stays blocked: quoting makes bash open a literal `~`
+	// name that the guard's expansion would never verify.
+	const home = realpathSync(mkdtempSync(join(tmpdir(), "sensitive-allow-home-")));
+	t.after(() => rmSync(home, { recursive: true, force: true }));
+	const homeSecrets = join(home, "x", "secrets");
+	mkdirSync(homeSecrets, { recursive: true });
+	writeFileSync(join(homeSecrets, "index.md"), "x");
+	const previousHome = process.env.HOME;
+	process.env.HOME = home;
+	try {
+		const homeCall = toolCall({ home: join(f.root, "home"), allowFile: f.allowFile({ paths: [homeSecrets] }), cwd: join(f.root, "x") });
+		assert.equal(await homeCall("bash", { command: `cat ${tilde}/x/secrets/index.md` }), undefined, "an unquoted ~/ spelling into the allowlisted home entry waives");
+		assert.equal((await homeCall("bash", { command: `cat "${tilde}/x/secrets/index.md"` }))?.block, true, "a double-quoted tilde word is not verifiable");
+		assert.equal((await homeCall("bash", { command: `cat '${tilde}/x/secrets/index.md'` }))?.block, true, "a single-quoted ~/ word is not verifiable");
+	} finally {
+		if (previousHome === undefined) delete process.env.HOME;
+		else process.env.HOME = previousHome;
+	}
+});
+
+test("escaped or quote-in-prefix tilde spellings are never waived, even with cwd inside the allowlist", async (t) => {
+	const f = fixture(t);
+	const envDir = join(f.root, "x", ".env");
+	mkdirSync(envDir, { recursive: true });
+	writeFileSync(join(envDir, "index.md"), "x");
+	const call = toolCall({ home: join(f.root, "home"), allowFile: f.allowFile({ paths: [envDir] }), cwd: envDir });
+	const tilde = String.fromCharCode(126);
+	for (const [label, command] of [
+		["escaped leading tilde", `cat \\${tilde}root/.ssh/id_rsa`],
+		["quote inside the tilde prefix", `cat ${tilde}r'x'/secrets/a.md`],
+		["escaped slash in the prefix", `cat ${tilde}\\/secrets/a.md`],
+		["quoted leading tilde then slash", `cat '${tilde}'/secrets/a.md`],
+		["double-quoted username", `cat ${tilde}"root"/secrets/a.md`],
 	] as const) {
 		assert.equal((await call("bash", { command }))?.block, true, label);
 	}
@@ -548,11 +628,10 @@ test("a single-quoted tilde does not make a shell word absolute", async (t) => {
 	mkdirSync(envDir, { recursive: true });
 	writeFileSync(join(envDir, "index.md"), "x");
 	const call = toolCall({ home: join(f.root, "home"), allowFile: f.allowFile({ paths: [envDir] }) });
-	assert.equal((await call("bash", { command: `cat ${join(envDir, "index.md")}` }))?.block, true, "an unquoted absolute allowlisted word is blocked");
-	assert.equal((await call("bash", { command: `cat '${join(envDir, "index.md")}'` }))?.block, true, "a single-quoted /-path is quoted, never waivable");
-	// `cat '~/x/secrets/index.md'` names a relative file that starts with a
-	// literal tilde, not the home: quoting kills tilde expansion, so the word is
-	// not absolute and never waivable, whatever the allowlist holds.
+	assert.equal(await call("bash", { command: `cat ${join(envDir, "index.md")}` }), undefined, "an unquoted absolute allowlisted word waives");
+	assert.equal(await call("bash", { command: `cat '${join(envDir, "index.md")}'` }), undefined, "a single-quoted /-path the shell strips waives");
+	// `cat '~/x/secrets/index.md'` resolves, like the path tools' spelling, to
+	// the home directory — never to the tmpdir entry — so the block holds.
 	const tilde = String.fromCharCode(126);
 	assert.equal((await call("bash", { command: `cat '${tilde}/x/secrets/index.md'` }))?.block, true, "a single-quoted tilde path is never waived");
 	assert.equal((await call("bash", { command: `cat "${tilde}/x/secrets/index.md"` }))?.block, true, "a double-quoted tilde path is never waived");

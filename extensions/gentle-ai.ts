@@ -2609,45 +2609,74 @@ function casePreservingAbsolutePolicyPath(value: string, cwd?: string): string |
  */
 /**
  * True when the user's sensitive-path allowlist (lib/sensitive-paths.ts) names
- * this path, for the path tools only: shell words are never waived, because a
- * command line can resolve spellings the guard cannot verify. It waives only
- * the SENSITIVE_PATH_PATTERNS block, never the desktop-folder guard, the
- * permission-config rules, the path-consent fence or an auto-permission rule.
- * The list is re-read on every call: no memoized grant may outlive a file that
- * has become unreadable or malformed.
- *
- * The containment compare is platform-native: case-preserving on POSIX,
- * case-folded on Windows, so case-distinct directories never conflate. The
- * deny list keeps its own case-insensitive matching.
- *
- * The waiver needs BOTH spellings inside an entry, and both must describe the
- * path the tool actually opens: Pi lexically normalizes the candidate and then
- * opens it, where the OS resolves symlinks. (a) is that lexical normalized
- * absolute path (cwd + raw, `..` collapsed by posix.normalize); (b) is
- * `fs.realpathSync.native` of the very same normalized path — the OS target of
- * what Pi opens. Pi can only open one of the spellings, so an entry covers a
- * read only when both agree it is inside. When the candidate does not exist
- * yet (a new write destination), (b) uses the nearest existing ancestor's
- * native realpath with the lexically-normalized absent tail applied. Anything
- * that exists but cannot be resolved — a dangling symlink above all — is
- * never waived, and neither is a candidate whose walk meets any error other
- * than a clean absence (ENOENT/ENOTDIR): unreadable or looping ancestors fail
- * closed.
+ * this path, for the path tools: it waives only the SENSITIVE_PATH_PATTERNS
+ * block, never the desktop-folder guard, the permission-config rules, the
+ * path-consent fence or an auto-permission rule. The list is re-read on every
+ * call: no memoized grant may outlive a file that has become unreadable or
+ * malformed. Shell command words take allowlistWaivesShellWord instead.
  */
 function isPatternPathAllowlisted(value: string, env: NodeJS.ProcessEnv, cwd?: string): boolean {
 	// The override file must not live where the session can write it: a path
 	// inside the session worktree (the tool call's cwd) is model-writable, so
 	// such an override is ignored and the list stays empty (fail closed).
 	const allowlist = loadSensitivePathAllowlist(env, gentlePiConfigHome(env), process.platform, cwd);
+	return allowlistWaivesResolvedPath(value, allowlist, cwd);
+}
+
+/**
+ * The waiver's two-leg resolution for a path-tool input: an entry covers the
+ * path only when BOTH spellings agree it is inside. (a) is the lexical
+ * normalized absolute path Pi opens (cwd + raw, `..` collapsed by
+ * posix.normalize); (b) is `fs.realpathSync.native` of the very same
+ * normalized path — the OS target of what Pi opens. Pi can only open one of
+ * the spellings, so an entry covers a read or write only when both agree it is
+ * inside. The containment compare is platform-native: case-preserving on
+ * POSIX, case-folded on Windows (lib/sensitive-paths.ts), so case-distinct
+ * directories never conflate; the deny list keeps its own case-insensitive
+ * matching.
+ */
+function allowlistWaivesResolvedPath(value: string, allowlist: readonly string[], cwd?: string): boolean {
 	if (allowlist.length === 0) return false;
-	const spelling = (path: string): string => sensitivePathAllowlistSpelling(path, process.platform);
 	// The candidate: the lexical normalized absolute path Pi opens, with trailing
 	// slashes stripped the way Pi drops them — then its native target, since the
 	// OS resolves symlinks at open time (a symlink above the directory, such as
 	// ~/Projects -> /mnt/data/..., is the ordinary case).
 	const original = casePreservingAbsolutePolicyPath(value, cwd);
 	if (original === undefined) return false;
-	const absolute = posix.normalize(original).replace(/\/+$/, "");
+	return allowlistResolvesInsideEntry(posix.normalize(original).replace(/\/+$/, ""), allowlist);
+}
+
+/**
+ * The waiver for a shell command word (odd/tasks/sensitive-path-bash-allowlist.md
+ * S1-S2): the same allowlist and the same containment, but the word is
+ * resolved the way bash opens it. Bash resolves the raw spelling natively — a
+ * `..` after a symlink lands in the link target's parent — so the raw spelling
+ * (cwd + word, nothing collapsed) must native-resolve inside first: a walk
+ * started from the lexical normalization would verify a path bash never opens.
+ * The lexical leg the path tools check must agree on top, so one entry can
+ * never cover only one leg.
+ */
+function allowlistWaivesShellWord(word: string, allowlist: readonly string[], cwd?: string): boolean {
+	if (allowlist.length === 0) return false;
+	const raw = casePreservingAbsolutePolicyPath(word, cwd);
+	if (raw === undefined) return false;
+	if (!allowlistResolvesInsideEntry(raw.replace(/\/+$/, ""), allowlist)) return false;
+	return allowlistWaivesResolvedPath(word, allowlist, cwd);
+}
+
+/**
+ * The walk every waiver entry shares: from an absolute starting spelling,
+ * resolve natively — the OS target of what an open of that spelling would
+ * read — and compare the result against the entries. When the candidate does
+ * not exist yet (a new write destination), the walk uses the nearest existing
+ * ancestor's native realpath with the absent tail applied lexically. Anything
+ * that exists but cannot be resolved — a dangling symlink above all — is
+ * never waived, and neither is a candidate whose walk meets any error other
+ * than a clean absence (ENOENT/ENOTDIR): unreadable or looping ancestors fail
+ * closed.
+ */
+function allowlistResolvesInsideEntry(absolute: string, allowlist: readonly string[]): boolean {
+	const spelling = (path: string): string => sensitivePathAllowlistSpelling(path, process.platform);
 	const tail: string[] = [];
 	let current = absolute;
 	let nativeCandidate: string | undefined;
@@ -2949,14 +2978,54 @@ function shellCommandSegments(command: string): ShellCommandSegment[] {
 	return segments;
 }
 
+/**
+ * True when the raw spelling begins with a tilde bash itself expands: the
+ * tilde-prefix — the `~` and everything up to the first unquoted `/` — holds
+ * no quoting and no escaping. A quote or an escape anywhere in the prefix
+ * (and a quoted or escaped leading tilde) makes bash open a literal `~` name,
+ * while the waiver's spelling would expand it to the home directory.
+ */
+function unquotedTildePrefix(raw: string): boolean {
+	if (!raw.startsWith("~")) return false;
+	for (let index = 1; index < raw.length; index += 1) {
+		const character = raw[index];
+		if (character === "/") return true;
+		if (character === "'" || character === "\"" || character === "\\") return false;
+	}
+	return true;
+}
+
 function findSensitiveCommandPath(command: string, env: NodeJS.ProcessEnv = process.env, cwd?: string): string | undefined {
 	const segments = shellCommandSegments(command);
 	const names = commandLineNames(command);
 	const exposed = names.some((name) => EXPOSING_COMMANDS.has(name));
 	const sourced = names.some((name) => name === "." || name === "source");
 	const namesSshWriter = names.some((name) => SSH_WRITER_COMMANDS.has(name));
+	// The verifiable-line gate of the shell-word waiver (S2): the waiver lets
+	// the guard resolve exactly what the shell will open, so a line that changes
+	// word resolution is never verifiable — a `cd`/`pushd`/`popd` word (the
+	// next command reads by a name this line does not show), a substitution
+	// (`$(` and `${…}` are `$`, backticks the other form) or any `$` expansion.
+	const navigates = names.some((name) => name === "cd" || name === "pushd" || name === "popd");
+	const lineVerifiable = !navigates && !command.includes("$") && !command.includes("`");
+	// The allowlist is read at most once per line, and only when a sensitive
+	// word first needs the waiver decision.
+	let allowlist: readonly string[] | undefined;
+	const wordWaived = (word: string, raw: string | undefined): boolean => {
+		// A leading `~` the guard does not model is never verifiable (S2): bash
+		// expands `~user`, `~+` and `~-` to locations this line does not show,
+		// and a quoted or escaped leading `~` stays literal while the waiver's
+		// spelling would expand it to the home. Only the plain unquoted `~` and
+		// `~/…` forms expand the way the guard resolves them.
+		if (word.startsWith("~") && (raw === undefined || !unquotedTildePrefix(raw) || (word !== "~" && word[1] !== "/"))) return false;
+		// A glob in the word expands to more than the one path spelled.
+		if (word.includes("*") || word.includes("?") || word.includes("[")) return false;
+		allowlist ??= loadSensitivePathAllowlist(env, gentlePiConfigHome(env), process.platform, cwd);
+		return allowlistWaivesShellWord(word, allowlist, cwd);
+	};
 	for (const segment of segments) {
 		const words = segment.words;
+		const raws = segment.raws;
 		const isSshSegment = commandName(words[0] as string) === "ssh";
 		for (const [index, word] of words.entries()) {
 			if (isDesktopCommandWord(word, env, cwd)) return word;
@@ -2966,11 +3035,6 @@ function findSensitiveCommandPath(command: string, env: NodeJS.ProcessEnv = proc
 			const path = word.replaceAll("`", "");
 			const normalized = normalizePolicyPath(path);
 			if (!matchesSensitivePathPattern(normalized)) continue;
-			// The allowlist never waives a shell word: a command line can resolve
-			// spellings the guard cannot verify (a `cd` on the line, variables,
-			// interpreters), so a sensitive path in a command stays blocked even
-			// inside an allowlisted directory. The desktop-folder word check above
-			// already returned, so it stays in force either way.
 			const inCommandPosition = index === 0;
 			const isScript = SHELL_SCRIPT_SYNTAX.test(word.replace(LEADING_VARIABLE_REFERENCE, ""));
 			const sourcesNonEnvFile = sourced && !isEnvFilePath(normalized);
@@ -2978,7 +3042,16 @@ function findSensitiveCommandPath(command: string, env: NodeJS.ProcessEnv = proc
 			// rule only; the reader and every other rule still apply to it.
 			const isSshIdentity = isSshSegment && words[index - 1] === "-i";
 			const isSshWrite = namesSshWriter && SSH_DIRECTORY_PATTERN.test(normalized) && !isSshIdentity;
-			if (inCommandPosition || exposed || isScript || sourcesNonEnvFile || isSshWrite) return path;
+			// Never waived: a word in command position, a script, a sourced non-env
+			// file, or a writer next to an `.ssh` path. The desktop-folder word
+			// check above already returned, so it stays in force either way.
+			if (inCommandPosition || isScript || sourcesNonEnvFile || isSshWrite) return path;
+			// The allowlist waiver for a shell word (S1): only on a verifiable line,
+			// and only when the user's allowlist names the path the shell would
+			// open, resolved against the tool call's cwd. Every other case keeps
+			// the current block, an exposing command included.
+			if (lineVerifiable && wordWaived(word, raws[index])) continue;
+			if (exposed) return path;
 		}
 	}
 	return undefined;
