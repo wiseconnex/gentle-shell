@@ -70,12 +70,10 @@ const REVIEW_PREFIX = "review";
 const REVIEW_TITLE = "rdd";
 const BINARY_TITLE = "gentle-ai";
 const SEPARATOR = " · ";
-// The binary keeps its rose as a colored emoji (2 cells, no text-presentation
-// selector); Gentle Shell notices keep the flower.
-const CARD_GLYPH = "\u{1F339}";
-// `rdd recover` and `rdd assess` carry the brand mark in the brand gold
-// instead of the rose (fork-local branding layer).
-const RECOVER_GLYPH = "❖";
+// Fork-local branding: every gentle-ai / rdd card carries the wise flow
+// brand glyph (❖) instead of upstream's rose; `rdd recover` and `rdd
+// assess` paint it in the brand gold.
+const CARD_GLYPH = "❖";
 const GOLD_FALLBACK = "#e2c187";
 const DETAIL_ROLE = "dim";
 const passthroughTheme: CardTheme = { fg: (_color, text) => text };
@@ -120,7 +118,7 @@ export class GentleAiCallCard {
 		const recover = isReviewRecover(operationPath);
 		this.card = {
 			title: callTitle(status, operationPath), body: [], tone: STATUS_TONE[status],
-			glyph: recover ? RECOVER_GLYPH : CARD_GLYPH,
+			glyph: CARD_GLYPH,
 			...(recover ? { glyphColor: getBranding().headerColor || GOLD_FALLBACK } : {}),
 		};
 		this.theme = theme;

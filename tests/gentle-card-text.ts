@@ -18,8 +18,9 @@ export function cardTitle(rendered: string): string {
 }
 
 export function cardTone(rendered: string): string | undefined {
-	// Shell notices read `✿ Gentle AI`; rose tool cards read `🌹 rdd …` or `🌹 gentle-ai …`.
-	return (rendered.split("\n")[0] ?? "").match(/<([a-zA-Z]+)>(?:✿ Gentle AI<\/|\u{1F339} (?:rdd|gentle-ai)\b)/u)?.[1];
+	// Shell notices and tool cards carry the brand glyph (❖ in wise flow); the
+	// upstream flower and rose stay accepted for upstream-shaped cards.
+	return (rendered.split("\n")[0] ?? "").match(/<([a-zA-Z]+)>(?:[✿❖] (?:Gentle AI|rdd|gentle-ai)\b|\u{1F339} (?:rdd|gentle-ai)\b)/u)?.[1];
 }
 
 export function cardBody(rendered: string): string {

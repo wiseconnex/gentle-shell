@@ -208,7 +208,7 @@ function assertGenericBash(tool: any, command: string): void {
 	const call = renderToString(tool.renderCall({ command }, passthroughTheme, { args: { command } }));
 	const output = renderToolResult(tool, textResult("original command output"), { expanded: true, isPartial: false }, { args: { command } });
 	assert.equal(call.trimEnd(), `$ ${command}`, command);
-	assert.doesNotMatch(call, /🌹/);
+	assert.doesNotMatch(call, /❖/);
 	assert.match(output, /original command output/);
 }
 
@@ -511,7 +511,7 @@ test("retired SDD commands use generic bash rendering while review remains priva
 	}
 	const review = "gentle-ai review status --next-transition";
 	assert.equal(gentleAiRoutineCommand({ command: review }), "review");
-	assert.equal(cardTitle(renderToString(bash.renderCall({ command: review }, passthroughTheme, { args: { command: review } }))), "🌹 rdd running · status");
+	assert.equal(cardTitle(renderToString(bash.renderCall({ command: review }, passthroughTheme, { args: { command: review } }))), "❖ rdd running · status");
 });
 
 test("quiet tool rendering identifies only routine Gentle AI review commands", () => {
@@ -575,7 +575,7 @@ test("quiet tool rendering previews direct Gentle AI results and preserves expan
 
 	assert.equal([...rose].length, 1, "the rose is a plain emoji, no presentation selector");
 	assert.equal(visibleWidth(rose), 2);
-	assert.equal(cardTitle(call), `🌹 rdd running · status`);
+	assert.equal(cardTitle(call), `❖ rdd running · status`);
 	assert.equal(cardBody(collapsed), "stop", "a JSON envelope collapses to its readable summary");
 	assert.doesNotMatch(collapsed, /\{"|next_transition/);
 	assert.equal(cardBody(expanded), '{\n  "next_transition": "stop"\n}', "expanded JSON is pretty-printed");
@@ -629,16 +629,16 @@ test("quiet tool rendering transitions one Gentle AI header through lifecycle st
 	assert.strictEqual(initial, running);
 	assert.strictEqual(running, completed);
 	assert.strictEqual(completed, failed);
-	assert.equal(cardTitle(initialText), "🌹 rdd running · status"); assert.equal(cardTone(initialText), "warning");
-	assert.equal(cardTitle(runningText), "🌹 rdd running · status"); assert.equal(cardTone(runningText), "warning");
-	assert.equal(cardTitle(completedText), "🌹 rdd status"); assert.equal(cardTone(completedText), "success");
-	assert.equal(cardTitle(failedText), "🌹 rdd failed · status"); assert.equal(cardTone(failedText), "error");
+	assert.equal(cardTitle(initialText), "❖ rdd running · status"); assert.equal(cardTone(initialText), "warning");
+	assert.equal(cardTitle(runningText), "❖ rdd running · status"); assert.equal(cardTone(runningText), "warning");
+	assert.equal(cardTitle(completedText), "❖ rdd status"); assert.equal(cardTone(completedText), "success");
+	assert.equal(cardTitle(failedText), "❖ rdd failed · status"); assert.equal(cardTone(failedText), "error");
 	assert.doesNotMatch(failedText, /private-change/);
 });
 
 test("quiet Bash keeps direct Gentle AI calls seamless while streaming", () => {
 	const tool = registeredQuietTools().get("bash");
-	const rose = /🌹/;
+	const rose = /❖/;
 	const render = (command: string, state: Record<string, unknown>, overrides: Record<string, unknown> = {}) => {
 		const component = tool.renderCall({ command }, passthroughTheme, routineRenderContext({ args: { command }, state, argsComplete: false, ...overrides }));
 		return [component, renderToString(component)] as const;
@@ -646,14 +646,14 @@ test("quiet Bash keeps direct Gentle AI calls seamless while streaming", () => {
 	const command = "gentle-ai review status --token 'lineage-secret";
 	const state = {};
 	const [preparing, collapsed] = render(command, state);
-	assert.equal(cardTitle(collapsed), "🌹 rdd preparing · status");
+	assert.equal(cardTitle(collapsed), "❖ rdd preparing · status");
 	assert.doesNotMatch(collapsed, /token|lineage-secret/);
 	const expanded = render(command, state, { expanded: true, lastComponent: preparing })[1];
-	assert.equal(cardTitle(expanded), "🌹 rdd preparing · status"); assert.equal(cardBody(expanded), "$ gentle-ai review status --token 'lineage-secret");
+	assert.equal(cardTitle(expanded), "❖ rdd preparing · status"); assert.equal(cardBody(expanded), "$ gentle-ai review status --token 'lineage-secret");
 
 	const direct = "gentle-ai review status";
 	const [running, runningText] = render(direct, state, { argsComplete: true, executionStarted: true, lastComponent: preparing });
-	assert.strictEqual(running, preparing); assert.equal(cardTitle(runningText), "🌹 rdd running · status");
+	assert.strictEqual(running, preparing); assert.equal(cardTitle(runningText), "❖ rdd running · status");
 	const genericState = {};
 	const [generic, genericText] = render("gentle-ai review status | cat", genericState);
 	assert.doesNotMatch(genericText, rose); assert.match(genericText, /\| cat/);
@@ -731,7 +731,7 @@ test("quiet tool rendering displays only finite safe Gentle AI operation paths",
 				routineRenderContext({ args: { command } }),
 			),
 		);
-		const glyph = path === "review recover" || path === "review assess" ? "❖" : "🌹";
+		const glyph = "❖";
 		assert.equal(cardTitle(rendered), path === "review" ? `${glyph} rdd running` : `${glyph} rdd running · ${path.slice("review ".length)}`, command);
 		assert.doesNotMatch(rendered, /change-123|private|secret|lineage|sha256|result\.json|incident\.json/);
 	}
@@ -753,7 +753,7 @@ test("quiet tool rendering covers version and future standalone Gentle AI comman
 		const rendered = renderToString(
 			tool.renderCall({ command }, passthroughTheme, routineRenderContext({ args: { command } })),
 		);
-		assert.equal(cardTitle(rendered), `🌹 ${path}`, command);
+		assert.equal(cardTitle(rendered), `❖ ${path}`, command);
 		assert.doesNotMatch(rendered, /authorization-root|private|C:\\\\private/);
 	}
 });
@@ -781,13 +781,13 @@ test("quiet tool rendering recognizes exact quoted, escaped, Windows, and comman
 
 	for (const command of routineCommands) {
 		const call = renderToString(tool.renderCall({ command }, passthroughTheme, { args: { command } }));
-		assert.equal(cardTitle(call), "🌹 gentle-ai running · version", command);
+		assert.equal(cardTitle(call), "❖ gentle-ai running · version", command);
 	}
 
 	for (const command of ["'gentle-ai-copy' version", '"gentle-ai-copy.exe" version', "'gentle-ai' version && echo done"] as const) {
 		const call = renderToString(tool.renderCall({ command }, passthroughTheme, { args: { command } }));
 		assert.equal(call.trimEnd(), `$ ${command}`);
-		assert.doesNotMatch(call, /🌹/);
+		assert.doesNotMatch(call, /❖/);
 	}
 });
 
@@ -807,7 +807,7 @@ test("quiet tool rendering recognizes only the exact resolved dev binary", () =>
 	] as const;
 	for (const [command, operationPath] of cases) {
 		const call = renderToString(tool.renderCall({ command }, statusTheme, routineRenderContext({ args: { command } })));
-		assert.equal(cardTitle(call), `🌹 ${operationPath}`, command); assert.equal(cardTone(call), "warning", command);
+		assert.equal(cardTitle(call), `❖ ${operationPath}`, command); assert.equal(cardTone(call), "warning", command);
 		assert.doesNotMatch(call, /gentle-ai-main|private|secret|hidden/);
 	}
 	const command = `${devPath} review status --prompt hidden-prompt --lineage lineage-secret --body private-body`;
@@ -921,7 +921,7 @@ test("quiet tool rendering hides invocation arguments but previews result conten
 		),
 	);
 
-	assert.equal(cardTitle(call), "🌹 rdd running · finalize");
+	assert.equal(cardTitle(call), "❖ rdd running · finalize");
 	assert.match(cardBody(collapsed), /audit:/);
 	for (const forbidden of ["hidden-prompt", "lineage-secret", "private-body", "/private/root", "audit:"]) {
 		assert.doesNotMatch(call, new RegExp(forbidden));
@@ -952,7 +952,7 @@ test("quiet tool rendering keeps shell compositions, expansions, and lookalikes 
 			tool.renderResult(textResult("original command output"), { expanded: true, isPartial: false }, passthroughTheme, { args: { command } }),
 		);
 		assert.equal(call.trimEnd(), `$ ${command}`);
-		assert.doesNotMatch(call, /🌹/);
+		assert.doesNotMatch(call, /❖/);
 		assert.match(output, /original command output/);
 	}
 });
@@ -977,7 +977,7 @@ test("quiet Bash previews semantic lines for generic JSON output", () => {
 	const collapsed = renderToolResult(tool, textResult(object), { expanded: false, isPartial: false }, { args: { command } });
 	const expanded = renderToolResult(tool, textResult(object), { expanded: true, isPartial: false }, { args: { command } });
 	assert.equal(call.trimEnd(), `$ ${command}`);
-	assert.doesNotMatch(call, /🌹/);
+	assert.doesNotMatch(call, /❖/);
 	assert.doesNotMatch(collapsed, /^\n\s*[}\]]/);
 	const expandHint = keyHint("app.tools.expand", "to expand");
 	assert.equal(collapsed.split(expandHint).length - 1, 0);
@@ -1127,7 +1127,7 @@ test("quiet tool rendering classifies quoted and escaped literal shell metachara
 	]) {
 		const call = renderToString(tool.renderCall({ command }, passthroughTheme, { args: { command } }));
 		const collapsed = renderToolResult(tool, textResult("private output"), { expanded: false, isPartial: false }, { args: { command } });
-		assert.match(call, /🌹 rdd running · status/, command);
+		assert.match(call, /❖ rdd running · status/, command);
 		assert.match(collapsed, /private output/, command);
 	}
 });
@@ -1160,7 +1160,7 @@ test("quiet tool rendering recognizes a quoted exact dev override path containin
 	const command = `"${devPath}" review status "literal \\$|#;"`;
 	const call = renderToString(tool.renderCall({ command }, passthroughTheme, { args: { command } }));
 	const collapsed = renderToolResult(tool, textResult("private result"), { expanded: false, isPartial: false }, { args: { command } });
-	assert.equal(cardTitle(call), "🌹 rdd running · status");
+	assert.equal(cardTitle(call), "❖ rdd running · status");
 	assert.doesNotMatch(call, /\/opt\/Gentle AI\/gentle-ai|literal/);
 	assert.match(collapsed, /private result/);
 });
@@ -1341,7 +1341,7 @@ test("quiet tool rendering fails closed on unquoted shell expansions", () => {
 		const call = renderToString(bash.renderCall({ command }, passthroughTheme, { args: { command } }));
 		const collapsed = renderToolResult(bash, textResult("dummy-secret"), { expanded: false, isPartial: false }, { args: { command } });
 		assert.equal(gentleAiRoutineCommand({ command }), "review", command);
-		assert.match(call, /🌹 rdd running · status/, command);
+		assert.match(call, /❖ rdd running · status/, command);
 		assert.match(collapsed, /dummy-secret/, command);
 	}
 });
@@ -1357,7 +1357,7 @@ test("quiet tool rendering redacts only exact package-local executable paths wit
 		const call = renderToString(bash.renderCall({ command }, passthroughTheme, { args: { command } }));
 		const collapsed = renderToolResult(bash, textResult("dummy-secret"), { expanded: false, isPartial: false }, { args: { command } });
 		assert.equal(gentleAiRoutineCommand({ command }), "review", command);
-		assert.match(call, /🌹 rdd running · status/, command);
+		assert.match(call, /❖ rdd running · status/, command);
 		assert.doesNotMatch(call, /Gentle Package|secret/, command);
 		assert.match(collapsed, /dummy-secret/, command);
 	}
@@ -1386,7 +1386,7 @@ test("quiet tool rendering respects command and env wrapper order", () => {
 		const call = renderToString(bash.renderCall({ command }, passthroughTheme, { args: { command } }));
 		const collapsed = renderToolResult(bash, textResult("dummy-secret"), { expanded: false, isPartial: false }, { args: { command } });
 		assert.equal(gentleAiRoutineCommand({ command }), "review", command);
-		assert.match(call, /🌹 rdd running · status/, command);
+		assert.match(call, /❖ rdd running · status/, command);
 		assert.match(collapsed, /dummy-secret/, command);
 	}
 
@@ -1407,20 +1407,20 @@ test("quiet tool rendering lets a final result promote a replayed call card to i
 	const replayed = routineRenderContext({ args: { command }, state, argsComplete: false, executionStarted: false, isPartial: false, invalidate: () => { invalidations += 1; } });
 
 	const call = tool.renderCall({ command }, statusTheme, replayed);
-	assert.equal(cardTitle(renderToString(call)), "🌹 rdd preparing · status");
+	assert.equal(cardTitle(renderToString(call)), "❖ rdd preparing · status");
 	renderToString(tool.renderResult(textResult("done"), { expanded: false, isPartial: false }, statusTheme, replayed));
 	assert.equal(invalidations, 0, "never reentrant");
 	await flush();
 	assert.equal(invalidations, 1);
 	const promoted = tool.renderCall({ command }, statusTheme, { ...replayed, lastComponent: call });
 	assert.strictEqual(promoted, call);
-	assert.equal(cardTitle(renderToString(promoted)), "🌹 rdd status");
+	assert.equal(cardTitle(renderToString(promoted)), "❖ rdd status");
 	assert.equal(cardTone(renderToString(promoted)), "success");
 
 	renderToString(tool.renderResult(textResult("boom"), { expanded: false, isPartial: false }, statusTheme, { ...replayed, isError: true }));
 	await flush();
 	assert.equal(invalidations, 2);
-	assert.equal(cardTitle(renderToString(tool.renderCall({ command }, statusTheme, { ...replayed, lastComponent: call }))), "🌹 rdd failed · status");
+	assert.equal(cardTitle(renderToString(tool.renderCall({ command }, statusTheme, { ...replayed, lastComponent: call }))), "❖ rdd failed · status");
 	renderToString(tool.renderResult(textResult("boom"), { expanded: false, isPartial: false }, statusTheme, { ...replayed, isError: true }));
 	await flush();
 	assert.equal(invalidations, 2, "an unchanged outcome must not request another render");
@@ -1435,7 +1435,7 @@ test("quiet tool rendering puts the expand key in the finished call card's top r
 	assert.equal(cardHint(running), undefined, "a running call has nothing to expand yet");
 	const completed = renderToString(tool.renderCall({ command }, passthroughTheme, routineRenderContext({ args: { command }, executionStarted: true, isPartial: false, expanded: false })));
 	assert.match(cardHint(completed) ?? "", /to expand$/);
-	assert.equal(cardTitle(completed), "🌹 rdd status");
+	assert.equal(cardTitle(completed), "❖ rdd status");
 	const expanded = renderToString(tool.renderCall({ command }, passthroughTheme, routineRenderContext({ args: { command }, executionStarted: true, isPartial: false, expanded: true })));
 	assert.match(cardHint(expanded) ?? "", /to collapse$/);
 	const collapsedResult = renderToolResult(tool, textResult("{\"next_transition\":\"stop\"}"), { expanded: false, isPartial: false }, { args: { command } });
@@ -1496,7 +1496,7 @@ test("six quiet cards and standalone Bash fixture retain distinct identity and b
 		const body = frameLines(tool.renderResult(value, { expanded: false, isPartial: false }, passthroughTheme, ctx), 120).join("\n");
 		if (name !== "write") assert.match(body, name === "edit" ? /before|after/ : /useful row/);
 		for (const width of [0, 1, 2, 3, 4, 5, 6, 7, 8, 24]) {
-			const rows = frameLines(tool.renderResult(textResult("界e\u0301🌹".repeat(80)), { expanded: false, isPartial: false }, passthroughTheme, ctx), width);
+			const rows = frameLines(tool.renderResult(textResult("界e\u0301❖".repeat(80)), { expanded: false, isPartial: false }, passthroughTheme, ctx), width);
 			assert.ok(rows.length <= 4);
 			assert.ok(rows.every((row) => visibleWidth(row) <= width));
 			assert.equal(rows.filter((row) => row.startsWith("╰")).length, width ? 1 : 0);
