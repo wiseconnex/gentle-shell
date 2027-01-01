@@ -515,7 +515,8 @@ test("rose call cards title the operation as rdd <op>, or gentle-ai <op> outside
 		return stripAnsi(card.render(120)[0]).replace(/^╭─ /, "").replace(/ ─+╮$/, "");
 	};
 	assert.equal(title("completed", "review inspect"), "\u{1F339} rdd inspect");
-	assert.equal(title("completed", "review assess"), "\u{1F339} rdd assess");
+	// Fork-local branding: `rdd assess` carries the brand mark, not the rose.
+	assert.equal(title("completed", "review assess"), "❖ rdd assess");
 	assert.equal(title("running", "review start"), "\u{1F339} rdd running · start");
 	assert.equal(title("failed", "review capture · risk"), "\u{1F339} rdd failed · capture · risk");
 	assert.equal(title("preparing", "review mode enable"), "\u{1F339} rdd preparing · mode enable");
@@ -625,6 +626,11 @@ test("an rdd recover call card paints the brand mark in gold", () => {
 	const painted = card.render(70).join("\n");
 	assert.ok(painted.includes("38;2;226;193;135m❖"), "the recover glyph paints in brand gold");
 	assert.ok(!painted.includes("🌹"), "the rose is not used for recover");
+	// `rdd assess` takes the same brand mark in brand gold.
+	card.update("completed", "review assess", plainTheme, undefined, "ctrl+o to expand");
+	assert.match(card.render(70).map(stripAnsi)[0], /^╭─ ❖ rdd assess /);
+	card.update("completed", "review assess", recorded);
+	assert.ok(card.render(70).join("\n").includes("38;2;226;193;135m❖"), "the assess glyph paints in brand gold");
 	// Other rdd operations keep the rose.
 	card.update("completed", "review status", plainTheme);
 	assert.match(card.render(70).map(stripAnsi)[0], /^╭─ 🌹 rdd status /);

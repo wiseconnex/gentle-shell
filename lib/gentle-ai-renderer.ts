@@ -73,15 +73,17 @@ const SEPARATOR = " · ";
 // The binary keeps its rose as a colored emoji (2 cells, no text-presentation
 // selector); Gentle Shell notices keep the flower.
 const CARD_GLYPH = "\u{1F339}";
-// `rdd recover` carries the brand mark in the brand gold instead of the rose.
+// `rdd recover` and `rdd assess` carry the brand mark in the brand gold
+// instead of the rose (fork-local branding layer).
 const RECOVER_GLYPH = "❖";
 const GOLD_FALLBACK = "#e2c187";
 const DETAIL_ROLE = "dim";
 const passthroughTheme: CardTheme = { fg: (_color, text) => text };
+const BRAND_MARK_OPERATIONS = [`${REVIEW_PREFIX} recover`, `${REVIEW_PREFIX} assess`];
 
 function isReviewRecover(operationPath: string): boolean {
 	const trimmed = operationPath.trim();
-	return trimmed === `${REVIEW_PREFIX} recover` || trimmed.startsWith(`${REVIEW_PREFIX} recover `);
+	return BRAND_MARK_OPERATIONS.some((operation) => trimmed === operation || trimmed.startsWith(`${operation} `));
 }
 
 // The running/failed state stays visible until the call completes.
